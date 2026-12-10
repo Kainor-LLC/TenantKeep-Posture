@@ -46,7 +46,7 @@
 param(
     [Parameter(Mandatory)] [ValidatePattern('^[A-Za-z0-9-]+$')] [string] $Tenant,
     [Parameter(Mandatory)] [ValidatePattern('^[0-9a-fA-F-]{36}$')] [string] $TenantId,
-    [string] $OutputPath = (Join-Path (Get-Location) "spo-baseline-$((Get-Date).ToString('yyyyMMdd-HHmm'))"),
+    [string] $OutputPath = (Join-Path (Get-Location) "spo-baseline-$((Get-Date).ToString('yyyyMMdd-HHmm', [cultureinfo]::InvariantCulture))"),
     [switch] $SkipSiteEnumeration,
     [switch] $SkipSiteDetails,
     [switch] $IncludeOneDriveSites

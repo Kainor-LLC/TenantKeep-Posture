@@ -492,10 +492,11 @@ Describe 'Why a step failed' {
             $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
             $html | Should -Match '<span class="status fail">Needs the Teams sign-in</span>'
             $html | Should -Match 'collect Teams again with: Resume-PostureRun -Path &#39;[^&]+&#39; -Collector Teams -TeamsAppSignIn\.'
-            $html | Should -Match 'None of them is fixed by collecting again the same way: .* A row that can be read another way says how\.'
-            $html | Should -Match 'none of them is fixed by collecting again the same way, and a row that can be read another way says how'
-            $html | Should -Not -Match 'None of them is fixed by collecting again: '
-            Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match 'None of them is fixed by collecting again the same way'
+            # One step failed, so the report speaks of it in the singular.
+            $html | Should -Match '1 step could not be read\. The row says why\. It is not fixed by collecting again the same way: .* A row that can be read another way says how\.'
+            $html | Should -Match 'it is not fixed by collecting again the same way, and a row that can be read another way says how'
+            $html | Should -Not -Match 'It is not fixed by collecting again: '
+            Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match '1 step could not be read\. It is not fixed by collecting again the same way'
             InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
         }
     }

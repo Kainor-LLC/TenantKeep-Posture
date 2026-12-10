@@ -239,8 +239,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $md = Get-Content -Raw (Join-Path $out 'upkeep.md')
         $md | Should -Match 'Nothing has gone stale: every source was checked\.'
         # What cannot be checked from here is said, as information, and does not keep the issue open.
-        $md | Should -Match '(?m)^- 1 ExchangeOnlineManagement cmdlet\(s\) come from the service when a session opens and are not listed on the Gallery, so they can only be checked live: Get-AntiPhishPolicy\.$'
-        $md | Should -Match '(?m)^- 1 ActiveDirectory cmdlet\(s\) ship with Windows \(RSAT or a server role\), not the PowerShell Gallery, so nothing here can check them: Get-ADUser\.$'
+        $md | Should -Match '(?m)^- 1 ExchangeOnlineManagement cmdlet comes from the service when a session opens and is not listed on the Gallery, so it can only be checked live: Get-AntiPhishPolicy\.$'
+        $md | Should -Match '(?m)^- 1 ActiveDirectory cmdlet ships with Windows \(RSAT or a server role\), not the PowerShell Gallery, so nothing here can check it: Get-ADUser\.$'
         Should -Invoke Find-Module -ParameterFilter { $Name -eq 'ActiveDirectory' } -Times 0 -Exactly -Scope It -Because 'a module that ships with Windows is not looked up on the Gallery'
         $md | Should -Match '(?m)^- Not checked: Microsoft\.BusinessAppPlatform 2023-06-01 is not a Resource Manager API \(the Power Platform admin API\)\.$'
         $md | Should -Match '(?m)^- Not checked: Office 365 SharePoint Online AllSites\.FullControl \(app-sharepoint\.json\)\. Microsoft publishes no machine-readable list'
@@ -266,7 +266,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $run = Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4'
         @($run.Calls | Where-Object { $_ -like 'issue close*' }).Count | Should -Be 0
         $run.Calls | Should -Contain 'issue edit 4 --body-file out/upkeep.md'
-        $run.Failure | Should -BeLike 'Upkeep could not check 10 source(s): Licensing list (*'
+        $run.Failure | Should -BeLike 'Upkeep could not check 10 sources: Licensing list (*'
     }
 
     It 'opens the issue and fails the run, naming the source, when one source fails and nothing is found' {
@@ -279,7 +279,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $run = Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent)
         @($run.Calls | Where-Object { $_ -like 'issue close*' }).Count | Should -Be 0
         $run.Calls | Should -Contain 'issue create --title Weekly upkeep --label upkeep --body-file out/upkeep.md'
-        $run.Failure | Should -BeLike 'Upkeep could not check 1 source(s): Graph schema (*Graph beta*'
+        $run.Failure | Should -BeLike 'Upkeep could not check 1 source: Graph schema (*Graph beta*'
     }
 
     It 'counts a licensing rebuild that failed as the licensing list not checked, never as no change' {
@@ -325,7 +325,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $doc | ConvertTo-Json -Depth 6 | Set-Content $file
         $out = Invoke-UpkeepTask -Root $root
         $md = Get-Content -Raw (Join-Path $out 'upkeep.md')
-        $md | Should -Match '(?m)^1 thing\(s\) to look at:$'
+        $md | Should -Match '(?m)^1 thing to look at:$'
         $md | Should -Match '- \[ \] Graph beta has no networkAccess/deployments: microsoft\.graph\.networkaccess\.networkAccessRoot has no deployments\.'
         (Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4').Calls | Should -Contain 'issue edit 4 --body-file out/upkeep.md'
     }
@@ -534,14 +534,14 @@ Describe 'The Learn links under a rate limit' {
         }
         $r = Invoke-LinkCheck
         $r.Findings | Should -Be @('Learn link gone (410) for ID-006: https://learn.microsoft.com/page-6')
-        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 link(s) gave no usable answer after a retry, the first: https://learn.microsoft.com/page-3 (503, then 404)'
+        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 links gave no usable answer after a retry, the first: https://learn.microsoft.com/page-3 (503, then 404)'
     }
 
     It 'fails the source as rate limited, with no dead links reported, when the links stay refused for the rate' {
         (Get-TkpLearnStandIn).Answer = { param($Uri, $n) 429, 0 }
         $r = Invoke-LinkCheck
         $r.Findings | Should -BeNullOrEmpty
-        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: rate limited by learn.microsoft.com: 5 link(s) still answered 429 after a wait, and 3 of 8 were not asked once 5 in a row had. Run it again later.'
+        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: rate limited by learn.microsoft.com: 5 links still answered 429 after a wait, and 3 of 8 were not asked once 5 in a row had. Run it again later.'
         Should -Invoke Start-Sleep -ParameterFilter { $Seconds -eq 30 } -Times 5 -Exactly -Scope It -Because 'a 429 with no Retry-After waits half a minute before the second try'
     }
 
@@ -549,7 +549,7 @@ Describe 'The Learn links under a rate limit' {
         (Get-TkpLearnStandIn).Answer = { param($Uri, $n) if ($Uri -like '*page-4') { 503, 0 } else { 200, 0 } }
         $r = Invoke-LinkCheck
         $r.Findings | Should -BeNullOrEmpty
-        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 link(s) gave no usable answer after a retry, the first: https://learn.microsoft.com/page-4 (503)'
+        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 links gave no usable answer after a retry, the first: https://learn.microsoft.com/page-4 (503)'
     }
 }
 

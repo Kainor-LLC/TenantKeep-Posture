@@ -54,10 +54,10 @@ function Get-PostureOperationsFact {
     $facts.breakGlassTestedUtc = $(if ($tested) { $tested.ToString('o') } else { $null })
     # A test dated after today has not happened: neither a pass nor a fail. Days are compared, as Set-PostureAttestation
     # compares them, so a test of today with an hour still to come is of today.
-    $testAhead = [bool]($tested -and [string]::CompareOrdinal($tested.ToString('yyyy-MM-dd'), $AsOf.ToUniversalTime().ToString('yyyy-MM-dd')) -gt 0)
+    $testAhead = [bool]($tested -and [string]::CompareOrdinal($tested.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture), $AsOf.ToUniversalTime().ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)) -gt 0)
     $facts.breakGlassTestAgeDays = $(if ($tested -and -not $testAhead) { [Math]::Max(0, [int][Math]::Floor(($AsOf - $tested).TotalDays)) } else { $null })
     $facts.breakGlassTestedRecently = $(if ($testAhead) { $null } else { [bool]($tested -and $facts.breakGlassTestAgeDays -le [int]$t.breakGlassTestMaxDays) })
-    if ($testAhead) { $notEvaluated['OP-003'] = "The profile dates the last break-glass test $($tested.ToString('yyyy-MM-dd')), which is in the future. Record the day the accounts were last signed in with (New-PostureProfile -BreakGlassTestedUtc)." }
+    if ($testAhead) { $notEvaluated['OP-003'] = "The profile dates the last break-glass test $($tested.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)), which is in the future. Record the day the accounts were last signed in with (New-PostureProfile -BreakGlassTestedUtc)." }
     $owner = [string]$(if ($ops.Contains('messageCenterOwner')) { $ops['messageCenterOwner'] })
     $facts.messageCenterOwner = $owner
     $facts.messageCenterOwnerNamed = [bool]$owner
@@ -123,9 +123,9 @@ function Get-PostureOperationsFact {
         else {
             $peak = @($points | Sort-Object { $_.pct } -Descending)[0]
             $facts.secureScorePeakPct = $peak.pct
-            $facts.secureScorePeakDate = $peak.date.ToString('yyyy-MM-dd')
+            $facts.secureScorePeakDate = $peak.date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
             $facts.secureScoreDropPoints = [Math]::Round([Math]::Max(0, $peak.pct - $points[-1].pct), 1)
-            $facts.secureScoreHistory = @($points | ForEach-Object { [ordered]@{ label = $_.date.ToString('yyyy-MM-dd'); value = $_.pct } })
+            $facts.secureScoreHistory = @($points | ForEach-Object { [ordered]@{ label = $_.date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); value = $_.pct } })
             # Today's score is the newest day's, which a day with no date could be, and an unread day before it could have been the best: a fall that is
             # seen stands, and no fall seen is no answer.
             if (@($unread | Where-Object { $null -eq $_.date }).Count -gt 0) {
@@ -165,7 +165,7 @@ function Get-PostureOperationsFact {
         $stateWords = @{ Warning = 'in its grace period'; Suspended = 'suspended'; LockedOut = 'locked out' }
         $affected.subscriptionsPastTerm = @($pastTerm | ForEach-Object {
                 $next = ConvertTo-PostureUtcDateTime (& $v $_ 'NextLifecycleDateTime')
-                [ordered]@{ name = [string](& $v $_ 'SkuPartNumber'); detail = "$($stateWords[[string](& $v $_ 'Status')]), $(Format-PostureCount ([int](& $v $_ 'TotalLicenses')) 'licence' 'licences')$(if ($next) { "; next change $($next.ToString('yyyy-MM-dd'))" })" }
+                [ordered]@{ name = [string](& $v $_ 'SkuPartNumber'); detail = "$($stateWords[[string](& $v $_ 'Status')]), $(Format-PostureCount ([int](& $v $_ 'TotalLicenses')) 'licence' 'licences')$(if ($next) { "; next change $($next.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" })" }
             })
     }
 
@@ -248,7 +248,7 @@ function Get-PostureOperationsFact {
     else {
         $due = @(& $rows $posts | ForEach-Object {
                 $by = ConvertTo-PostureUtcDateTime (& $v $_ 'ActionRequiredByDateTime')
-                if ($by) { $days = [int][Math]::Floor(($by - $AsOf).TotalDays); if ($days -ge 0 -and $days -le [int]$t.messageCenterWarningDays) { [ordered]@{ name = "$([string](& $v $_ 'Id')): $([string](& $v $_ 'Title'))"; detail = "act by $($by.ToString('yyyy-MM-dd')), in $(Format-PostureCount $days 'day' 'days')$(if ([string](& $v $_ 'Services')) { "; $(([string](& $v $_ 'Services')) -replace ';', ', ')" })"; days = $days } } }
+                if ($by) { $days = [int][Math]::Floor(($by - $AsOf).TotalDays); if ($days -ge 0 -and $days -le [int]$t.messageCenterWarningDays) { [ordered]@{ name = "$([string](& $v $_ 'Id')): $([string](& $v $_ 'Title'))"; detail = "act by $($by.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)), in $(Format-PostureCount $days 'day' 'days')$(if ([string](& $v $_ 'Services')) { "; $(([string](& $v $_ 'Services')) -replace ';', ', ')" })"; days = $days } } }
             } | Sort-Object { $_.days })
         # A post with no date to act by asks for nothing by a day: Graph leaves actionRequiredByDateTime empty then.
         # A post that does not carry the property at all cannot say.

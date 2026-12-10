@@ -63,6 +63,13 @@ Describe 'Get-PostureIdentityFact' {
         }
     }
 
+    It 'writes when a high-privilege permission was granted as the evidence has it, in UTC' {
+        # Before 2026-12-09 the date came out as "01/01/2025 00:00:00", the invariant culture's US order with no zone.
+        InModuleScope TenantKeep.Posture {
+            @($script:Id.affected.highPrivilegeAppPermissions | Where-Object { $_.name -like 'Backup Tool:*' })[0].detail | Should -Match ' granted 2025-01-01T00:00:00Z$'
+        }
+    }
+
     It 'uses the profile break-glass list and marks missing files' {
         InModuleScope TenantKeep.Posture -Parameters @{ E = $script:Ev; AsOf = $script:AsOf; Root = $script:Root } {
             $p = Import-PostureProfile; $p.breakGlass = @('admin1@contoso.example')
@@ -766,21 +773,24 @@ Describe 'Identity reasons say one or several, with the verb that agrees' {
         }
         @($f.affected.legacySignInUsers | ForEach-Object { $_.detail -replace ', last .*$' }) | Should -Be @('1 sign-in over IMAP4', '3 sign-ins over IMAP4, POP3', 'sign-ins over SMTP')
     }
-}
 
-Describe 'Counts in the identity provider''s text' {
-    It 'writes no "(s)", "(es)" or "(ies)" in a string' {
-        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureIdentityFact.ps1'
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
-        $strings = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
-        @($strings | Where-Object { $_.Extent.Text -match '[a-z]\((s|es|ies)\)' } | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -BeNullOrEmpty
-    }
-
-    It 'sets $count once, to the helper the text calls, so that nothing later in the provider replaces it' {
-        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureIdentityFact.ps1'
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
-        $set = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'count' }, $true)
-        @($set | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -HaveCount 1
-        @($set)[0].Right.Extent.Text | Should -BeLike '{ param(*'
+    It 'ID-016 writes a count that is not a number as it came, and the last sign-in in UTC as the evidence has it' {
+        # Before 2026-12-09 a SignIns that was not a number stopped the provider, and LastSignIn came out as
+        # "10/01/2026 00:00:00", the date ConvertFrom-Json had made of it written in the invariant culture's US order.
+        $f = & $script:AgreeFacts 'legacy-raw' @{
+            '06-signins-summary'      = @{ LegacySignIns = 4; LegacyUsers = 3; Days = 30 }
+            '06-signins-legacy-users' = @(
+                [ordered]@{ UserPrincipalName = 'one@contoso.example'; SignIns = 1; ClientApps = 'IMAP4'; LastSignIn = '2026-10-01T08:30:00Z' }
+                [ordered]@{ UserPrincipalName = 'odd@contoso.example'; SignIns = 'several'; ClientApps = 'POP3'; LastSignIn = '2026-10-02T00:00:00Z' }
+                [ordered]@{ UserPrincipalName = 'undated@contoso.example'; SignIns = 2; ClientApps = 'SMTP' }
+                [ordered]@{ UserPrincipalName = 'garbled@contoso.example'; SignIns = 2; ClientApps = 'SMTP'; LastSignIn = 'yesterday' }
+            )
+        }
+        @($f.affected.legacySignInUsers | ForEach-Object { $_.detail }) | Should -Be @(
+            '1 sign-in over IMAP4, last 2026-10-01T08:30:00Z'
+            'several sign-ins over POP3, last 2026-10-02T00:00:00Z'
+            '2 sign-ins over SMTP'
+            '2 sign-ins over SMTP, last yesterday'
+        )
     }
 }

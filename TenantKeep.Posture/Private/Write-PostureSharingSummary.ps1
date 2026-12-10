@@ -105,7 +105,7 @@ function Add-PostureSharingReportFile {
     }
     if ($info.empty) { throw "$full has a header and no sites. Download it again once the report shows as ready." }
     if ($TenantId -and $info.tenantId -and $info.tenantId -ne $TenantId) { throw "$full is for tenant $($info.tenantId), not $TenantId. Nothing was filed." }
-    $stamp = $(if ($info.reportDate) { $info.reportDate.ToString('yyyy-MM-dd') } else { [datetime]::UtcNow.ToString('yyyy-MM-dd') })
+    $stamp = $(if ($info.reportDate) { $info.reportDate.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { [datetime]::UtcNow.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) })
     $workload = $(if ((Import-Csv -LiteralPath $full | Select-Object -First 1).'Site URL' -match '-my\.sharepoint\.') { 'onedrive' } else { 'sharepoint' })
     $imports = Join-Path $Client 'imports' 'sam-dag'
     $target = Join-Path $imports "site-permissions-$workload-$stamp.csv"

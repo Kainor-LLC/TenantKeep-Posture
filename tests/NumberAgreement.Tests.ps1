@@ -2,16 +2,25 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 # What a customer reads writes a count with the noun and the verb that agree with it: "1 row does not say", "3 rows do
-# not say", never "row(s)", "address(es)" or "policy(ies)". The guard below reads every string the module and the
-# report's templates hold (comments and help are not strings, so they are left alone) and fails on any of the three.
-# The tests after it hold a few of the converted sentences to both forms.
+# not say", never "row(s)", "address(es)" or "policy(ies)". The guard below reads every string the module, the report's
+# templates, the scripts under deploy/ and collectors/, build.ps1 with the files it dot-sources, and the GitHub
+# workflows hold (comments and help are not strings, so they are left alone) and fails on any of the three. The tests
+# after it hold a few of the converted sentences to both forms.
 
 BeforeDiscovery {
     $repo = Join-Path $PSScriptRoot '..'
+    $build = Join-Path $repo 'build.ps1'
+    # The test fixtures build.ps1 runs (the inventories and the upkeep sources), whose messages its tasks print.
+    $buildFixtures = @([regex]::Matches([System.IO.File]::ReadAllText($build), "'tests'\s+'Fixtures'\s+'([^']+\.ps1)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique | ForEach-Object { Get-Item -LiteralPath (Join-Path $repo 'tests' 'Fixtures' $_) })
     $script:Sources = @(
         @(Get-ChildItem -LiteralPath (Join-Path $repo 'TenantKeep.Posture') -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.json' })
         @(Get-ChildItem -LiteralPath (Join-Path $repo 'templates') -Recurse -File | Where-Object { $_.Extension -in '.js', '.css', '.html' })
-    ) | Sort-Object FullName | ForEach-Object { @{ Name = $_.Name; Path = $_.FullName } }
+        @(Get-ChildItem -LiteralPath (Join-Path $repo 'deploy'), (Join-Path $repo 'collectors') -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' })
+        @(Get-Item -LiteralPath $build)
+        $buildFixtures
+        @(Get-ChildItem -LiteralPath (Join-Path $repo '.github' 'workflows') -File -Filter '*.yml')
+    ) | Sort-Object FullName | ForEach-Object { @{ Name = [System.IO.Path]::GetRelativePath((Resolve-Path $repo).Path, $_.FullName); Path = $_.FullName } }
+    $script:Providers = @('Get-PostureCaFact.ps1', 'Get-PostureIdentityFact.ps1', 'Get-PostureGovernanceFact.ps1', 'Get-PostureAzureFact.ps1') | ForEach-Object { @{ Name = $_; Path = (Join-Path $repo 'TenantKeep.Posture' 'Private' $_) } }
 }
 
 BeforeAll {
@@ -21,7 +30,8 @@ BeforeAll {
     $script:Bracketed = '(?<=[A-Za-z])\((?:s|es|ies)\)'
 
     # The text of every string in a PowerShell file, with its line. An expandable string is taken without what its
-    # $( ) parts hold: those are code, and a string inside one is found as a string of its own.
+    # $( ) parts and variables hold: those are code, and a string inside one is found as a string of its own. Each is
+    # written as the letter x, so a count written "$noun(s)" reads "x(s)" and is found like a word before the bracket.
     $script:PowerShellStrings = {
         param([string] $Path)
         $tokens = $null; $errors = $null
@@ -31,7 +41,7 @@ BeforeAll {
             if ($s -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
                 foreach ($e in @($s.NestedExpressions | Sort-Object { $_.Extent.StartOffset } -Descending)) {
                     $at = $e.Extent.StartOffset - $s.Extent.StartOffset
-                    $text = $text.Remove($at, $e.Extent.Text.Length).Insert($at, ' ')
+                    $text = $text.Remove($at, $e.Extent.Text.Length).Insert($at, 'x')
                 }
             }
             elseif ($s.StringConstantType -eq 'BareWord') { continue }
@@ -54,6 +64,8 @@ BeforeAll {
         switch ([System.IO.Path]::GetExtension($Path)) {
             { $_ -in '.ps1', '.psm1', '.psd1' } { & $script:PowerShellStrings $Path }
             '.json' { $n = 0; foreach ($l in [System.IO.File]::ReadAllLines($Path)) { $n++; [pscustomobject]@{ Line = $n; Text = $l } } }
+            # A workflow, a line at a time without its comment: the messages its steps print are in its run scripts.
+            '.yml' { $n = 0; foreach ($l in [System.IO.File]::ReadAllLines($Path)) { $n++; if ($l -notmatch '^\s*#') { [pscustomobject]@{ Line = $n; Text = $l } } } }
             default { & $script:ScriptStrings $Path }
         }
     }
@@ -68,13 +80,14 @@ Describe 'No count written with a plural in brackets' {
             Set-Content -LiteralPath $ps -Value @(
                 '# a comment about row(s) is not a string'
                 'function Get-Probe { param($n) "$n row(s) of $(Get-Thing -Name ''x'') do not say"; ''2 CVE(s)''; Get-Words(s) }'
+                'function Get-Noun { param($n, $noun) "$n $noun(s) and $($n) $(Get-Noun)(es)"; "$n (s) apart" }'
             )
             $js = Join-Path $dir 'probe.js'
             Set-Content -LiteralPath $js -Value @(
                 '// a comment about policy(ies)'
                 'function words(s) { return s + '' address(es)''; }'
             )
-            @(& $script:Strings $ps | Where-Object { $_.Text -match $script:Bracketed }).Count | Should -Be 2 -Because 'the two strings, and not the comment or the call'
+            @(& $script:Strings $ps | Where-Object { $_.Text -match $script:Bracketed }).Count | Should -Be 3 -Because 'the two strings, the one with a variable right before the bracket, and not the comment, the call or a bracket that stands apart'
             @(& $script:Strings $js | Where-Object { $_.Text -match $script:Bracketed }).Count | Should -Be 1 -Because 'the string, and not the comment or the parameter'
         }
         finally { Remove-Item -LiteralPath $dir -Recurse -Force }
@@ -83,6 +96,19 @@ Describe 'No count written with a plural in brackets' {
     It '<Name> writes none' -ForEach $script:Sources {
         $hits = @(& $script:Strings $Path | Where-Object { $_.Text -match $script:Bracketed } | ForEach-Object { "line $($_.Line): $($_.Text)" })
         $hits | Should -BeNullOrEmpty -Because 'a count takes the singular or the plural that agrees with it (Format-PostureCount)'
+    }
+}
+
+Describe 'One count helper' {
+    It '<Name> writes its counts with Format-PostureCount, and keeps no $count of its own' -ForEach $script:Providers {
+        # Before 2026-12-09 these four providers each held a private copy that cast the count to [int] or [long]: a
+        # count that was not read was written as 0, and one that was not a number stopped the provider.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref] $null, [ref] $null)
+        $own = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'count' -and $n.Right.Extent.Text -like '{*' }, $true)
+        @($own | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -BeNullOrEmpty
+        $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Ampersand' -and $n.CommandElements[0].Extent.Text -eq '$count' }, $true)
+        @($calls | ForEach-Object { "line $($_.Extent.StartLineNumber)" }) | Should -BeNullOrEmpty
+        @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Format-PostureCount' }, $true)).Count | Should -BeGreaterThan 0
     }
 }
 

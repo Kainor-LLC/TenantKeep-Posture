@@ -252,6 +252,12 @@ Describe 'SID filtering by what a trust is set to (HY-027)' {
         $r.status | Should -Be $Status -Because $r.reason
     }
 
+    It 'says whether SID filtering applies to it, for one trust of a kind it does not know, or to them, for two' {
+        # Before 2026-12-09 one trust read "whether SID filtering applies to them".
+        (& $script:TrustRun @(, (& $script:Trust 0 'AAD' 'odd.example'))).reason | Should -Match '^1 trust is of a kind this version does not know \(AAD\), so whether SID filtering applies to it is not known\.$'
+        (& $script:TrustRun @((& $script:Trust 0 'AAD' 'odd.example'), (& $script:Trust 0 'AAD' 'odder.example'))).reason | Should -Match '^2 trusts are of a kind this version does not know \(AAD\), so whether SID filtering applies to them is not known\.$'
+    }
+
     It 'names the weak trust and how it is weak, and still fails beside one that does not say' {
         $r = & $script:TrustRun @((& $script:Trust 0x8 'Uplevel' 'sound.example'), (& $script:Trust 0x48 'Uplevel' 'relaxed.example'), (& $script:Trust $null 'Uplevel' 'old.example'))
         $r.status | Should -Be 'fail'

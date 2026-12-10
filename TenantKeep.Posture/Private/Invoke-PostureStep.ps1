@@ -56,7 +56,7 @@ function Invoke-PostureStep {
             try {
                 if ($WhenKept) { $null = & $WhenKept $keptStep }
                 Write-PostureJournal -Folder $Folder -Entry @{ kind = 'step'; state = 'kept'; collector = [string]$script:PostureCurrentCollector; step = $Label; readUtc = $keptStep.doneUtc.ToString('o') }
-                Write-Host ('{0,-42} kept, read {1} UTC' -f $Label, $keptStep.doneUtc.ToString('yyyy-MM-dd HH:mm'))
+                Write-Host ('{0,-42} kept, read {1} UTC' -f $Label, $keptStep.doneUtc.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture))
                 $script:PostureStepOutcome[$outcomeKey] = 'done'
                 return
             }

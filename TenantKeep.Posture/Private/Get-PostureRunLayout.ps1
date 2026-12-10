@@ -48,7 +48,7 @@ function New-PostureRunFolder {
 
     $ErrorActionPreference = 'Stop'
     $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutRoot)
-    $base = $(if ($Name) { (($Name -replace '[\\/:*?"<>|\x00-\x1f]', '-') -replace '\s+', ' ').Trim(' ', '.') } else { $Timestamp.ToString('yyyy-MM-dd-HHmm') })
+    $base = $(if ($Name) { (($Name -replace '[\\/:*?"<>|\x00-\x1f]', '-') -replace '\s+', ' ').Trim(' ', '.') } else { $Timestamp.ToString('yyyy-MM-dd-HHmm', [cultureinfo]::InvariantCulture) })
     if (-not $base) { throw "-Name '$Name' has nothing left once the characters a folder name cannot hold are removed." }
     $path = Join-Path $root $base; $n = 2
     while (Test-Path -LiteralPath $path) { $path = Join-Path $root "$base-$n"; $n++ }

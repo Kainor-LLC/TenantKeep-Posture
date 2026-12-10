@@ -235,18 +235,18 @@ function Get-PostureChartData {
     if ($signins) {
         $byDay = & $v $signins 'ByDay'
         if ($byDay -and @($byDay.get_Keys()).Count -ge 2) {
-            $seen = @{}; foreach ($k in @($byDay.get_Keys())) { $d = & $toDay $k; if ($d) { $seen[$d.ToString('yyyy-MM-dd')] = $(if ($null -eq $byDay[$k]) { $null } else { [double]$byDay[$k] }) } }
+            $seen = @{}; foreach ($k in @($byDay.get_Keys())) { $d = & $toDay $k; if ($d) { $seen[$d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)] = $(if ($null -eq $byDay[$k]) { $null } else { [double]$byDay[$k] }) } }
             # Every day from the first with a sign-in to the last, with zero where nobody signed in, so the line does not
             # skip quiet days. A day that is there without a number is a gap.
             $days = @($seen.get_Keys() | Sort-Object)
-            $pts = @(if ($days.Count) { for ($d = [datetime]::ParseExact($days[0], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d -le [datetime]::ParseExact($days[-1], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d = $d.AddDays(1)) { $key = $d.ToString('yyyy-MM-dd'); [ordered]@{ day = $d; label = $d.ToString('MM-dd'); value = $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 }) } } })
+            $pts = @(if ($days.Count) { for ($d = [datetime]::ParseExact($days[0], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d -le [datetime]::ParseExact($days[-1], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d = $d.AddDays(1)) { $key = $d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); [ordered]@{ day = $d; label = $d.ToString('MM-dd', [cultureinfo]::InvariantCulture); value = $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 }) } } })
             # The busiest of the days the log gave a number for: a filled-in zero is not one.
-            $peak = $pts | Where-Object { $null -ne $_.value -and $seen.ContainsKey($_.day.ToString('yyyy-MM-dd')) } | Sort-Object { - $_.value } | Select-Object -First 1
+            $peak = $pts | Where-Object { $null -ne $_.value -and $seen.ContainsKey($_.day.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)) } | Sort-Object { - $_.value } | Select-Object -First 1
             # The window starts and ends at an hour of the day, so the days at its ends were read in part.
             $from = & $when (& $v $signins 'WindowStartUtc'); $to = & $when (& $v $signins 'WindowEndUtc'); $partDays = ''
             if ($from -and $to -and $pts.Count) {
                 $atStart = $from.TimeOfDay -ne [timespan]::Zero -and $pts[0].day.Date -eq $from.Date; $atEnd = $pts[-1].day.Date -eq $to.Date
-                if ($atStart -or $atEnd) { $partDays = " $(if ($atStart -and $atEnd) { 'The first and last days are part days' } elseif ($atStart) { 'The first day is a part day' } else { 'The last day is a part day' }): the window is from $($from.ToString('yyyy-MM-dd HH:mm')) to $($to.ToString('yyyy-MM-dd HH:mm')) UTC." }
+                if ($atStart -or $atEnd) { $partDays = " $(if ($atStart -and $atEnd) { 'The first and last days are part days' } elseif ($atStart) { 'The first day is a part day' } else { 'The last day is a part day' }): the window is from $($from.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) to $($to.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) UTC." }
             }
             $lostDays = @($pts | Where-Object { $null -eq $_.value }).Count
             $out.signInsByDay = [ordered]@{ point = @($pts | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value } }); takeaway = $(if ($peak) { "Busiest day$(if ($lostDays) { ' read' }) $($peak.label) with $(& $fmt $peak.value) sign-ins.$partDays" } else { 'The sign-ins by day were not read.' }) }

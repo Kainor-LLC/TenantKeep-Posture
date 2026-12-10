@@ -546,9 +546,14 @@ Describe 'Microsoft service health in Run Health' {
         $r = New-PostureReport -Evidence $ev -PassThru 6>$null
         @($r.Report.runHealth.serviceHealth | ForEach-Object { "$($_.kind) $($_.id)" }) | Should -Be @('incident TM2', 'advisory EX1')
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
-        $html | Should -Match 'Microsoft had 1 incident and 1 advisory open for this tenant'
+        $html | Should -Match "Microsoft had 1 incident and 1 advisory open for this tenant\. They are Microsoft's to fix and no check is judged by them; they are listed because"
         $html | Should -Match '<code>TM2</code> Meetings cannot start'
         Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match '### Microsoft service health when this run was made'
+        # Before 2026-12-09 one item open read "They are Microsoft's to fix".
+        & $script:Write $ev '12-service-health' @(@{ Id = 'TM2'; Title = 'Meetings cannot start'; Service = 'Microsoft Teams'; Classification = 'incident'; Status = 'serviceDegradation' })
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $one = New-PostureReport -Evidence $ev -PassThru 6>$null
+        Get-Content -Raw (@($one.Files) -like '*.html')[0] | Should -Match "Microsoft had 1 incident and 0 advisories open for this tenant\. It is Microsoft's to fix and no check is judged by it; it is listed because"
         $bare = Initialize-CollectionFixture -Root (Join-Path $script:Root 'health-report-none')
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $none = New-PostureReport -Evidence $bare -PassThru 6>$null

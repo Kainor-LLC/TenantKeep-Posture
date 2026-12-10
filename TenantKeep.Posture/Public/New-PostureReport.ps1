@@ -122,7 +122,7 @@ function New-PostureReport {
     $report = ConvertTo-PostureReportModel -Run $run -Catalog $catalog -Evidence $evidencePath -OrgProfile $profileModel -Brand $brandModel -Exception $exceptionList -Template $Template -Previous $previousRun -BaselineModel $baselineModel -Entitlement $entitlement -LicensePrice $(if ($priceInfo) { $priceInfo.price } else { @{} }) -LicenseRecord $licenceRecord
     # When the evidence was collected goes into the run's record, so a later run's Trend view can say "since" that
     # day. The record's own time is when it was last evaluated, and a report can be built again months afterwards.
-    if ($report.Contains('collectedUtc') -and $report.collectedUtc) { $run.collectedUtc = (ConvertTo-PostureUtcDateTime -Value $report.collectedUtc).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    if ($report.Contains('collectedUtc') -and $report.collectedUtc) { $run.collectedUtc = (ConvertTo-PostureUtcDateTime -Value $report.collectedUtc).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
     # The ranked findings for tools and AI: findings.json, embedded in the HTML, and the top of the Markdown.
     $report.findings = ConvertTo-PostureFindingsDocument -Report $report
     # What the AI brief says beyond the report. Only where every domain is assessed: it is drawn from the evidence.

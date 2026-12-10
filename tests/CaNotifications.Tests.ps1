@@ -21,10 +21,31 @@ AfterAll {
 Describe 'Get-CaChangeNotificationContent' {
     It 'builds a subject with the count and a body with the risk table' {
         $c = Get-CaChangeNotificationContent -Comparison $script:Cmp -BeforeName 'a' -AfterName 'b' -TenantLabel 'Contoso Ltd'
-        $c.Subject | Should -Be 'Conditional Access: 9 risk-relevant change(s) (Contoso Ltd)'
+        $c.Subject | Should -Be 'Conditional Access: 9 risk-relevant changes (Contoso Ltd)'
         $c.Body | Should -Match '<td[^>]*>breakGlassExclusionRemoved</td>'
         $c.Body | Should -Match 'Between <strong>a</strong> and <strong>b</strong>'
         $c.Body | Should -Not -Match '<script'
+    }
+
+    It 'says one change in the singular' {
+        # Before 2026-12-09 the subject said "1 risk-relevant change(s)".
+        $one = [pscustomobject]@{ RiskRelevantCount = 1; Diff = @{ risk = @(@{ rule = 'r'; subject = 's'; detail = 'd' }) }; Counts = [pscustomobject]@{ added = 0; removed = 0; renamed = 0; stateChanged = 0; modified = 1; locations = 0; strengths = 0; scope = 0 } }
+        (Get-CaChangeNotificationContent -Comparison $one -BeforeName 'a' -AfterName 'b').Subject | Should -Be 'Conditional Access: 1 risk-relevant change'
+    }
+
+    It 'says it could not tell, and never that nothing changed, when the count is missing or not a number' {
+        # Before 2026-12-09 a missing count was cast to 0 and the notice said "no risk-relevant changes".
+        $counts = [pscustomobject]@{ added = 0; removed = 0; renamed = 0; stateChanged = 0; modified = 1; locations = 0; strengths = 0; scope = 0 }
+        foreach ($cmp in @(
+                [pscustomobject]@{ Diff = @{ risk = @(@{ rule = 'r'; subject = 's'; detail = 'd' }) }; Counts = $counts }
+                [pscustomobject]@{ RiskRelevantCount = $null; Diff = @{ risk = @() }; Counts = $counts }
+                [pscustomobject]@{ RiskRelevantCount = 'several'; Diff = @{ risk = @() }; Counts = $counts }
+            )) {
+            $c = Get-CaChangeNotificationContent -Comparison $cmp -BeforeName 'a' -AfterName 'b' -TenantLabel 'Contoso Ltd'
+            $c.Subject | Should -Be 'Conditional Access: could not tell how many risk-relevant changes there are (Contoso Ltd)'
+            $c.Body | Should -Match 'did not say how many risk-relevant changes it found, so whether anything risky changed is not known'
+            $c.Body | Should -Not -Match 'No risk-relevant changes'
+        }
     }
 
     It 'says so when nothing is risk-relevant' {
@@ -67,6 +88,21 @@ Describe 'Send-CaTeamsNotice' {
         Remove-Item Env:TKP_TEST_CARD -ErrorAction SilentlyContinue
         Send-CaTeamsNotice -WebhookUrl 'https://example.invalid/webhook' -Title 'T' -Text 'one' -WhatIf
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+    }
+}
+
+Describe 'Send-CaTeamsCard' {
+    It 'titles the card with the count of risk-relevant changes, one or several' {
+        Mock Invoke-RestMethod { $env:TKP_TEST_CARD = $Body; $null }
+        foreach ($case in @(@{ N = 1; Title = 'Conditional Access: 1 risk-relevant change' }, @{ N = 2; Title = 'Conditional Access: 2 risk-relevant changes' })) {
+            $cmp = [pscustomobject]@{ RiskRelevantCount = $case.N; Diff = @{ risk = @(@{ rule = 'r'; subject = 's'; detail = 'd' }) } }
+            Send-CaTeamsCard -WebhookUrl 'https://example.invalid/webhook' -Comparison $cmp -BeforeName 'a' -AfterName 'b'
+            ($env:TKP_TEST_CARD | ConvertFrom-Json).attachments[0].content.body[0].text | Should -Be $case.Title
+        }
+        $unknown = [pscustomobject]@{ Diff = @{ risk = @() } }
+        Send-CaTeamsCard -WebhookUrl 'https://example.invalid/webhook' -Comparison $unknown -BeforeName 'a' -AfterName 'b'
+        ($env:TKP_TEST_CARD | ConvertFrom-Json).attachments[0].content.body[0].text | Should -Be 'Conditional Access: could not tell how many risk-relevant changes there are'
+        Remove-Item Env:TKP_TEST_CARD -ErrorAction SilentlyContinue
     }
 }
 

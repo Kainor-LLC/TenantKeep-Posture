@@ -111,8 +111,8 @@ catch {
 $newFolder = $snapshot.Folder
 $notRead = @(& $missingFrom $newFolder)
 $unread = $notRead.Count -gt 0
-if ($unread) { Write-Warning "Snapshot: $newFolder could not be read whole ($($notRead -join ', ') missing, $($snapshot.Errors) error(s)). Nothing is compared; errors.txt there says why." }
-else { Write-Information "Snapshot: $newFolder ($($snapshot.PolicyCount) policies, $($snapshot.Errors) error(s))" -InformationAction Continue }
+if ($unread) { Write-Warning "Snapshot: $newFolder could not be read whole ($($notRead -join ', ') missing, $($snapshot.Errors) $(if ($snapshot.Errors -eq 1) { 'error' } else { 'errors' })). Nothing is compared; errors.txt there says why." }
+else { Write-Information "Snapshot: $newFolder ($($snapshot.PolicyCount) $(if ($snapshot.PolicyCount -eq 1) { 'policy' } else { 'policies' }), $($snapshot.Errors) $(if ($snapshot.Errors -eq 1) { 'error' } else { 'errors' }))" -InformationAction Continue }
 
 # 2. Document, for a whole snapshot. The checks run either way: on a snapshot with a file missing they are not evaluated, and say why.
 $documents = @()
@@ -137,7 +137,8 @@ elseif ($previous) {
     $cmpParams = @{ Before = $previous.FullName; After = $newFolder; PassThru = $true } + $optional
     if ($BreakGlass) { $cmpParams.BreakGlass = $BreakGlass }
     $comparison = Compare-PostureCaSnapshot @cmpParams
-    Write-Information "Compared with $($previous.Name): $($comparison.RiskRelevantCount) risk-relevant change(s)" -InformationAction Continue
+    $riskCount = Get-CaRiskCount -Comparison $comparison
+    Write-Information "Compared with $($previous.Name): $(if ($null -eq $riskCount) { 'the comparison did not say how many risk-relevant changes it found' } else { "$riskCount risk-relevant $(if ($riskCount -eq 1) { 'change' } else { 'changes' })" })" -InformationAction Continue
 }
 else {
     Write-Information 'No earlier whole snapshot under OutRoot; nothing to compare. The next run will diff against this one.' -InformationAction Continue
@@ -167,7 +168,8 @@ if ($unread) {
     }
 }
 elseif ($comparison) {
-    $risky = $comparison.HasRiskRelevantChanges
+    # A count the comparison did not give is not taken for none: the notice goes out and says it could not tell.
+    $risky = $comparison.HasRiskRelevantChanges -or $null -eq (Get-CaRiskCount -Comparison $comparison)
     $beforeName = $previous.Name
     $afterName = Split-Path $newFolder -Leaf
     if ($risky -and $TeamsWebhookUrl) {
@@ -226,6 +228,6 @@ if ($FailOnRiskRelevantChange -and $unread) {
 }
 if ($FailOnRiskRelevantChange -and $result.HasRiskRelevantChanges) {
     $result | Format-List | Out-String | Write-Information -InformationAction Continue
-    throw "$($result.RiskRelevantCount) risk-relevant Conditional Access change(s). See $($result.ChangeReports -join ', ')"
+    throw "$($result.RiskRelevantCount) risk-relevant Conditional Access $(if ($result.RiskRelevantCount -eq 1) { 'change' } else { 'changes' }). See $($result.ChangeReports -join ', ')"
 }
 return $result

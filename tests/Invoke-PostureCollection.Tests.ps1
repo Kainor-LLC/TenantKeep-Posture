@@ -1423,7 +1423,7 @@ Describe 'Invoke-PostureCollection' {
             @($s.GroupsNotRead) | Should -Be @('Tier 0 Admins')
             $s.GroupsRead | Should -Be 0
             @(Get-Content -Raw (Join-Path $r.Folder '04-role-holders.json') | ConvertFrom-Json).Count | Should -Be 4 -Because 'the people the assignments name are still written'
-            @($r.Errors | Where-Object { $_ -like 'Role holders ::*members of 1 group that holds a role could not be read*' }).Count | Should -Be 1
+            @($r.Errors | Where-Object { $_ -like 'Role holders ::*members of 1 group that holds a role could not be read, so who holds the role through that group is unknown:*' }).Count | Should -Be 1
 
             # The checks that count administrators say what they could not see.
             $run = Invoke-PostureChecks -Evidence $r.Folder -Domain auth, identity -PassThru

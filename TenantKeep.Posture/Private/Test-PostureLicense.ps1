@@ -86,8 +86,8 @@ function Test-PostureLicense {
     if (-not $AnyTenant -and ([string]$lic['tenantId']).ToLowerInvariant() -ne $TenantId.ToLowerInvariant()) { return & $fail "Licence is for tenant $($lic['tenantId']), not $TenantId." }
     $issued = ConvertTo-PostureUtcDateTime $lic['issuedUtc']; $expires = ConvertTo-PostureUtcDateTime $lic['expiresUtc']
     if (-not $issued -or -not $expires) { return & $fail 'Licence dates are not valid timestamps.' }
-    if ($issued -gt $AsOfUtc.ToUniversalTime().AddDays(1)) { return & $fail "Licence is not valid yet (issued $($issued.ToString('yyyy-MM-dd')))." }
-    if ($expires -lt $AsOfUtc.ToUniversalTime()) { return & $fail "Licence expired on $($expires.ToString('yyyy-MM-dd')). Renew it to keep the full report." }
+    if ($issued -gt $AsOfUtc.ToUniversalTime().AddDays(1)) { return & $fail "Licence is not valid yet (issued $($issued.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)))." }
+    if ($expires -lt $AsOfUtc.ToUniversalTime()) { return & $fail "Licence expired on $($expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)). Renew it to keep the full report." }
 
     return @{ valid = $true; reason = $null; tier = $tier; path = $full; licence = @{ licenceId = [string]$lic['licenceId']; customer = [string]$lic['customer']; tenantId = [string]$lic['tenantId']; issuedUtc = $issued.ToString('o'); expiresUtc = $expires.ToString('o'); keyId = $keyId } }
 }

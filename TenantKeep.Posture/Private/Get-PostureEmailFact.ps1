@@ -336,7 +336,7 @@ function Get-PostureEmailFact {
             if (-not $action -or -not $kind -or $null -eq $hasNote -or -not (Test-PostureRowPresent @($e) 'ExpirationDate')) { $allowUnsure++; continue }
             $changed = $null
             try { $changed = ConvertTo-PostureUtcDateTime (Get-PostureValue $e 'LastModifiedDateTime') } catch { $changed = $null }
-            $openAllows.Add([ordered]@{ name = [string](Get-PostureValue $e 'Value'); detail = "$([string](Get-PostureValue $e 'ListType')) allow entry, no end date and no note$(if ($changed) { ", last changed $($changed.ToString('yyyy-MM-dd'))" })" })
+            $openAllows.Add([ordered]@{ name = [string](Get-PostureValue $e 'Value'); detail = "$([string](Get-PostureValue $e 'ListType')) allow entry, no end date and no note$(if ($changed) { ", last changed $($changed.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" })" })
         }
         $facts.allowEntriesWithoutEndOrNote = & $either ($openAllows.Count -gt 0 -or $allowUnsure -eq 0) $openAllows.Count
         $affected.allowEntriesWithoutEndOrNote = @($openAllows | Select-Object -First 500)
@@ -684,7 +684,7 @@ function Get-PostureEmailFact {
         # A gap that was seen fails the check. With none seen and some domains unanswered, there is no answer yet.
         foreach ($pair in @(@('EM-013', 'DMARC', $dmarcGaps.Count, 'DMARC'), @('EM-014', 'SPF', $spfGaps.Count, 'SPF'), @('EM-015', 'STS', $stsGaps.Count, 'MTA-STS and TLS-RPT'))) {
             $unknownDomains = @($dnsUnknown[$pair[1]])
-            if ($unknownDomains.Count -gt 0 -and $pair[2] -eq 0) { $notEvaluated[$pair[0]] = "The DNS lookup failed for $(Format-PostureCount $unknownDomains.Count 'domain' 'domains') ($(@($unknownDomains | Select-Object -First 5) -join ', ')), so their $($pair[3]) records are unknown; no gap was found on the others. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
+            if ($unknownDomains.Count -gt 0 -and $pair[2] -eq 0) { $notEvaluated[$pair[0]] = "The DNS lookup failed for $(Format-PostureCount $unknownDomains.Count 'domain' 'domains') ($(@($unknownDomains | Select-Object -First 5) -join ', ')), so $(if ($unknownDomains.Count -eq 1) { "its $($pair[3]) record is" } else { "their $($pair[3]) records are" }) unknown; no gap was found on the others. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
         }
         $facts.dnsLookupsFailed = @($dnsRows | Where-Object { [string](& $v $_ 'LookupFailed') }).Count
         $facts.dnsDomains = $dnsRows.Count
@@ -751,7 +751,7 @@ function Get-PostureEmailFact {
         $accounts = Find-PostureEvidenceRow -Folder $Evidence -Name '06-users' -Key 'Id' -Value @($shared | ForEach-Object { [string](Get-PostureValue $_ 'ExternalDirectoryObjectId') })
         if ($null -eq $accounts) { $notEvaluated['EM-018'] = '06-users.json was not collected (Entra collector); the shared mailbox sign-in state needs it.' }
         elseif (-not (Test-PostureRowValue $shared 'ExternalDirectoryObjectId')) { $notEvaluated['EM-018'] = 'A shared mailbox in exo-09-mailboxes.json does not say which account it is, so whether that account can sign in is not known.' }
-        elseif ($mbxCount.noKind -gt 0) { $notEvaluated['EM-018'] = "$(Format-PostureCount $mbxCount.noKind 'row of exo-09-mailboxes.json does' 'rows of exo-09-mailboxes.json do') not say what kind of mailbox they are, so which are shared is not known." }
+        elseif ($mbxCount.noKind -gt 0) { $notEvaluated['EM-018'] = "$(Format-PostureCount $mbxCount.noKind 'row of exo-09-mailboxes.json does not say what kind of mailbox it is' 'rows of exo-09-mailboxes.json do not say what kind of mailbox they are'), so which are shared is not known." }
         else {
             $signIn = @($shared | Where-Object { $id = [string](Get-PostureValue $_ 'ExternalDirectoryObjectId'); $id -and $accounts.ContainsKey($id) -and [string](Get-PostureValue $accounts[$id] 'AccountEnabled') -eq 'True' })
             $facts.sharedMailboxesSignInEnabled = $signIn.Count
@@ -891,7 +891,7 @@ function Get-PostureEmailFact {
         else {
             $heavy = @(@(& $v $out 'Rows') | Where-Object { $_ })
             $facts.onMicrosoftMailUse = $heavy.Count
-            $affected.onMicrosoftMailUse = @($heavy | ForEach-Object { $day = ConvertTo-PostureUtcDateTime (& $v $_ 'Day'); [ordered]@{ name = [string](& $v $_ 'SenderMailFromDomain'); detail = "$([string](& $v $_ 'Count')) messages out on $(if ($day) { $day.ToString('yyyy-MM-dd') } else { [string](& $v $_ 'Day') })" } })
+            $affected.onMicrosoftMailUse = @($heavy | ForEach-Object { $day = ConvertTo-PostureUtcDateTime (& $v $_ 'Day'); [ordered]@{ name = [string](& $v $_ 'SenderMailFromDomain'); detail = "$([string](& $v $_ 'Count')) messages out on $(if ($day) { $day.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { [string](& $v $_ 'Day') })" } })
             $reasons['EM-044'] = "Judged on the outbound mail of the last $([string](& $v $out 'Days')) days (advanced hunting), as the tenant holds Defender for Office 365 Plan 2: a day on which an onmicrosoft.com domain sent $([string](& $v $out 'Threshold')) messages or more counts."
         }
     }

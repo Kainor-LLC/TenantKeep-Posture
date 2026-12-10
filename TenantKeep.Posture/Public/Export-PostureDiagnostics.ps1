@@ -94,7 +94,7 @@ function Export-PostureDiagnostics {
     $read = [ordered]@{}
     foreach ($n in $sources.Keys) { if (Test-Path -LiteralPath $sources[$n] -PathType Leaf) { $read[$n] = [string](Get-Content -Raw -LiteralPath $sources[$n]) } }
     $index = Get-PostureSupportNameIndex -Evidence $layout.evidence -Text @(@($summary) + @($read.get_Values()))
-    $zip = $(if ($OutputPath) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) } else { Join-Path $layout.root 'share' "diagnostics-$((Get-Date).ToString('yyyyMMdd-HHmm')).zip" })
+    $zip = $(if ($OutputPath) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) } else { Join-Path $layout.root 'share' "diagnostics-$((Get-Date).ToString('yyyyMMdd-HHmm', [cultureinfo]::InvariantCulture)).zip" })
     if (-not $PSCmdlet.ShouldProcess($zip, 'Write the diagnostics zip')) { return }
 
     $temp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-diag-$([guid]::NewGuid().ToString('n'))"

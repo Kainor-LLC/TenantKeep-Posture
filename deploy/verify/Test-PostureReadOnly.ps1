@@ -50,7 +50,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Window')] [ValidatePattern('^[^@\s]+@[^@\s]+$')] [string] $Account,
     [Parameter(Mandatory, ParameterSetName = 'Window')] [datetime] $Start,
     [Parameter(Mandatory, ParameterSetName = 'Window')] [datetime] $End,
-    [string] $OutputPath = (Join-Path (Get-Location) "readonly-check-$((Get-Date).ToString('yyyyMMdd-HHmm'))")
+    [string] $OutputPath = (Join-Path (Get-Location) "readonly-check-$((Get-Date).ToString('yyyyMMdd-HHmm', [cultureinfo]::InvariantCulture))")
 )
 
 $ErrorActionPreference = 'Stop'
@@ -108,7 +108,7 @@ $graphAll = {
     }
     $out
 }
-$from = $Start.ToString('yyyy-MM-ddTHH:mm:ssZ'); $to = $End.ToString('yyyy-MM-ddTHH:mm:ssZ')
+$from = $Start.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture); $to = $End.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
 $who = [uri]::EscapeDataString($Account)
 $directory = @(& $graphAll "https://graph.microsoft.com/v1.0/auditLogs/directoryAudits?`$filter=initiatedBy/user/userPrincipalName eq '$who' and activityDateTime ge $from and activityDateTime le $to")
 $signIns = @(& $graphAll "https://graph.microsoft.com/v1.0/auditLogs/signIns?`$filter=userPrincipalName eq '$who' and createdDateTime ge $from and createdDateTime le $to&`$select=appDisplayName,appId,createdDateTime,status")
@@ -131,9 +131,9 @@ $summary = [ordered]@{
 [System.IO.File]::WriteAllText((Join-Path $out 'summary.json'), (ConvertTo-Json -InputObject $summary -Depth 6), [System.Text.UTF8Encoding]::new($false))
 
 Write-Host ''
-Write-Host "Unified audit log: $($records.Count) record(s) for $Account, $($changes.Count) of them change(s)."
-Write-Host "Entra directory audit log: $($directory.Count) change(s) by $Account."
-foreach ($a in $apps) { Write-Host ("  signed in to {0} ({1}) {2} time(s)" -f $a.app, $a.appId, $a.signIns) }
+Write-Host "Unified audit log: $($records.Count) $(if ($records.Count -eq 1) { 'record' } else { 'records' }) for $Account, $($changes.Count) of them $(if ($changes.Count -eq 1) { 'a change' } else { 'changes' })."
+Write-Host "Entra directory audit log: $($directory.Count) $(if ($directory.Count -eq 1) { 'change' } else { 'changes' }) by $Account."
+foreach ($a in $apps) { Write-Host ("  signed in to {0} ({1}) {2} {3}" -f $a.app, $a.appId, $a.signIns, $(if ($a.signIns -eq 1) { 'time' } else { 'times' })) }
 if ($summary.verdict -eq 'no changes') { Write-Host "No changes by $Account in the window. Details: $out" -ForegroundColor Green }
 else { Write-Host "Changes found: see $out (unified-audit-changes.csv, entra-directory-changes.csv). If $Account did other admin work in the window, it is listed too." -ForegroundColor Yellow }
 [pscustomobject]$summary

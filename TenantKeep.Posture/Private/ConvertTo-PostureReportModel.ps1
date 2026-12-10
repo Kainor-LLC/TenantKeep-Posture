@@ -362,7 +362,7 @@ function ConvertTo-PostureReportModel {
             $adminRows[$key] = [ordered]@{
                 name = (& $v $a 'PrincipalName'); upn = $upn; type = $type; roles = @(); permanent = @(); eligible = @()
                 strongestMethod = $(if ($rg) { & $strongest ([string](& $v $rg 'MethodsRegistered')) } elseif ($type -eq 'user') { 'Unknown' } else { 'n/a' })
-                lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd') } else { $null })
+                lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { $null })
                 synced = [bool]((& $v $a 'PrincipalSynced') -eq $true)
                 licenses = $(if ($u -and $null -ne (& $v $u 'LicenseCount')) { [int](& $v $u 'LicenseCount') } else { $null })
             }
@@ -383,7 +383,7 @@ function ConvertTo-PostureReportModel {
                 $adminRows[$key] = [ordered]@{
                     name = $person.name; upn = [string]$person.upn; type = 'user'; roles = @(); permanent = @(); eligible = @()
                     strongestMethod = $(if ($rg) { & $strongest ([string]$rg.MethodsRegistered) } else { 'Unknown' })
-                    lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd') } else { $null })
+                    lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { $null })
                     synced = [bool]($person.synced -eq $true)
                     licenses = $(if ($u -and $null -ne (& $v $u 'LicenseCount')) { [int](& $v $u 'LicenseCount') } else { $null })
                 }
@@ -612,7 +612,7 @@ function ConvertTo-PostureReportModel {
         $runWhen = $(if ($collection -and (& $v $collection 'timestampUtc')) { ConvertTo-PostureUtcDateTime (& $v $collection 'timestampUtc') } else { $null })
         if ($adWhen) {
             $days = $(if ($runWhen) { [int][Math]::Floor(($runWhen - $adWhen).TotalDays) } else { $null })
-            $note = "Active Directory was read on $($adWhen.ToString('yyyy-MM-dd'))$(if ($null -ne $days -and $days -ge 1) { ", $days day$(if ($days -ne 1) { 's' }) before the rest of this run" })."
+            $note = "Active Directory was read on $($adWhen.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))$(if ($null -ne $days -and $days -ge 1) { ", $days day$(if ($days -ne 1) { 's' }) before the rest of this run" })."
             foreach ($d in @($domains)) { if ($d.key -eq 'hybrid') { $d.evidenceNote = $note } }
         }
     }
@@ -753,7 +753,7 @@ function ConvertTo-PostureReportModel {
         collectors   = @($(if ($collection) { & $v $collection 'collectors' } else { @() }))
         licence      = $Run.entitlement
         attestations = $(if ($OrgProfile.attestations) { $OrgProfile.attestations } else { [ordered]@{} })
-        exceptions   = @($Exception | ForEach-Object { [ordered]@{ check = $_.check; object = $_.object; justification = $_.justification; owner = $_.owner; approver = $_.approver; expires = $(if ($_.expires) { $_.expires.ToString('yyyy-MM-dd') } else { $null }) } })
+        exceptions   = @($Exception | ForEach-Object { [ordered]@{ check = $_.check; object = $_.object; justification = $_.justification; owner = $_.owner; approver = $_.approver; expires = $(if ($_.expires) { $_.expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { $null }) } })
         build        = [ordered]@{ state = [string]$buildState.state; detail = [string]$buildState.detail; version = [string]$buildState.version }
         score        = [ordered]@{ value = $score; grade = $grade; method = "Weighted pass rate over evaluated checks: Critical 4, High 3, Medium 2, Low 1. Accepted risk counts as a pass and is marked. Not evaluated and not applicable checks are excluded. Coverage is the checks judged (pass, fail, accepted risk) out of those plus the checks not evaluated; not applicable and covered checks count in neither, and nor do checks outside the licensed tier. A check with no answer leaves the score, so read every score with its coverage: below $($scoreCoverage.threshold)% the score is labelled partial."; evaluated = $scored.Count; earned = $earned; possible = $possible; coverage = $scoreCoverage }
         headline     = $headline

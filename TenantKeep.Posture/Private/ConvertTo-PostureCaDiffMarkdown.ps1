@@ -20,7 +20,7 @@ function ConvertTo-PostureCaDiffMarkdown {
     $esc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Cell }
     $enc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text }
     $code = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Code }
-    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
+    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture) + ' UTC' } else { 'unknown' } }
     $table = {
         param([string[]] $Headers, [object[]] $Rows)
         & $line "| $(@($Headers | ForEach-Object { & $esc $_ }) -join ' | ') |"

@@ -187,7 +187,7 @@ function Get-PostureCollaborationFact {
         $facts.ownerlessGroups = @(& $rows $groups).Count
         $facts.unifiedGroups = $(if ($null -ne $groupSummary) { [int](& $v $groupSummary 'UnifiedGroups') } else { $null })
         $affected.ownerless = @(@(@($ownerlessSites) | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Url'); detail = "site ($((Get-PostureValue $_ 'Template'))) with no owner" } }) +
-            @(& $rows $groups | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "Microsoft 365 group with no owner, created $([string](Get-PostureValue $_ 'CreatedDateTime'))" } }))
+            @(& $rows $groups | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "Microsoft 365 group with no owner$(if ($createdUtc = Format-PostureUtcTime (Get-PostureValue $_ 'CreatedDateTime')) { ", created $createdUtc" })" } }))
         $facts.sitesAnonymousSharingAllowed = & $num $sites 'AnonymousSharingAllowed'
     }
 

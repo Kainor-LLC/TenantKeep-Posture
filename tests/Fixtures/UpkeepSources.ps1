@@ -43,7 +43,7 @@ function Read-GraphPermissionReference {
             $out[$current].Delegated = ($Matches[2] -and $Matches[2] -ne '-')
         }
     }
-    if ($out.Count -lt 50) { throw "the permissions reference lists $($out.Count) permission(s) under All permissions; it is not the page it was" }
+    if ($out.Count -lt 50) { throw "the permissions reference lists $($out.Count) $(if ($out.Count -eq 1) { 'permission' } else { 'permissions' }) under All permissions; it is not the page it was" }
     , $out
 }
 

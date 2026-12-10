@@ -14,7 +14,7 @@ function ConvertTo-PostureCaDiffHtml {
     $sb = [System.Text.StringBuilder]::new()
     $w = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
     $h = { param([object] $Text) [System.Net.WebUtility]::HtmlEncode([string]$Text) }
-    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
+    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture) + ' UTC' } else { 'unknown' } }
     $stateLabel = @{ enabled = 'Enabled'; reportOnly = 'Report-only'; disabled = 'Disabled' }
     $st = { param($s) if ($stateLabel.ContainsKey([string]$s)) { $stateLabel[[string]$s] } else { [string]$s } }
     $blank = { param($v) if ([string]::IsNullOrEmpty([string]$v)) { '<em>(empty)</em>' } else { & $h $v } }

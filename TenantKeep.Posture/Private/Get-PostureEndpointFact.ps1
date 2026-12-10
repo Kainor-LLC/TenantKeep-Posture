@@ -1361,7 +1361,7 @@ function Get-PostureEndpointFact {
             $end = $null
             try { $end = ConvertTo-PostureUtcDateTime (Get-PostureValue $p 'EndOfSupportDate') } catch { $end = $null }
             if ($null -eq $end) { $undated++; continue }
-            if ($end -lt $AsOf.ToUniversalTime()) { $past.Add([ordered]@{ name = [string](Get-PostureValue $p 'DisplayName'); detail = "$([string](Get-PostureValue $p 'FeatureUpdateVersion')), out of support since $($end.ToString('yyyy-MM-dd'))" }) }
+            if ($end -lt $AsOf.ToUniversalTime()) { $past.Add([ordered]@{ name = [string](Get-PostureValue $p 'DisplayName'); detail = "$([string](Get-PostureValue $p 'FeatureUpdateVersion')), out of support since $($end.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" }) }
         }
         $facts.featureUpdateProfilesPastSupport = $(if ($past.Count -gt 0) { $past.Count } elseif ($undated -gt 0) { $null } else { 0 })
         $affected.featureUpdateProfilesPastSupport = @($past)
@@ -1407,7 +1407,7 @@ function Get-PostureEndpointFact {
             $k = [string](& $v $x 'AadDeviceId'); if ($k) { $null = $byAad.Add($k) }
             if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication')) {
                 $mde.unhealthy++
-                if ($unhealthy.Count -lt 500) { $unhealthy.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "$(& $v $x 'OSPlatform'), sensor $(& $v $x 'SensorHealthState'), last seen $([string](& $v $x 'LastSeen'))" }) }
+                if ($unhealthy.Count -lt 500) { $unhealthy.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "$(& $v $x 'OSPlatform'), sensor $(& $v $x 'SensorHealthState')$(if ($seenUtc = Format-PostureUtcTime (& $v $x 'LastSeen')) { ", last seen $seenUtc" })" }) }
             }
         })
     if (-not $haveDef) { & $defMissing @('EP-019', 'EP-020') 'def-01-devices' }
@@ -1751,7 +1751,7 @@ function Get-PostureEndpointFact {
             param([string] $Kind, [string] $One, [string] $Many)
             foreach ($g in @($alertGroups | Where-Object { [string](& $v $_ 'Kind') -eq $Kind })) {
                 $n = Get-PostureNumber $g 'Count'; $since = ConvertTo-PostureUtcDateTime (& $v $g 'OldestCreatedDateTime')
-                [ordered]@{ name = (& $service ([string](& $v $g 'Service'))); detail = "$n $(if ($n -eq 1) { $One } else { $Many })$(if ($since) { ", the oldest open since $($since.ToString('yyyy-MM-dd'))" })" }
+                [ordered]@{ name = (& $service ([string](& $v $g 'Service'))); detail = "$n $(if ($n -eq 1) { $One } else { $Many })$(if ($since) { ", the oldest open since $($since.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" })" }
             }
         }
         $facts.defenderAlertsOpen = Get-PostureNumber $alerts 'Open'

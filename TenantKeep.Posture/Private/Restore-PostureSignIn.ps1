@@ -132,7 +132,7 @@ function Restore-PostureSignIn {
     $ErrorActionPreference = 'Stop'
     $code = [regex]::Match($Reason, 'AADSTS\d+').Value
     $ended = $script:PostureSessionEnded
-    $say = { param([datetime] $When, [string] $Why) "The sign-in ended at $($When.ToString('HH:mm')) UTC and could not be renewed: $Why $(Get-PostureResumeCommand -Folder $script:PostureJournalFolder) carries on after a new sign-in." }
+    $say = { param([datetime] $When, [string] $Why) "The sign-in ended at $($When.ToString('HH:mm', [cultureinfo]::InvariantCulture)) UTC and could not be renewed: $Why $(Get-PostureResumeCommand -Folder $script:PostureJournalFolder) carries on after a new sign-in." }
     # The thread that renews for the second process cannot ask anyone and keeps no record: once the main thread
     # has signed in again its next renewal works.
     if ($Session.Contains('serviceThread') -and $Session['serviceThread']) { throw (& $say ([datetime]::UtcNow) "the main window has to sign in again$(if ($code) { " ($code)" }).") }

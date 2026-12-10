@@ -50,16 +50,31 @@ Describe 'ca-snapshot-cycle.ps1' {
         $r.CheckCounts.fail | Should -BeGreaterThan 0
     }
 
+    It 'says one policy and one error in the singular, and several in the plural' {
+        # Before 2026-12-09 the line said "(1 policies, 1 error(s))".
+        $out = Join-Path $script:Root 'agree'
+        $said = @(& $script:Cycle -OutRoot $out 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$($_.MessageData)" })
+        @($said | Where-Object { $_ -like 'Snapshot: *' }) | Should -BeLike 'Snapshot: * (8 policies, 0 errors)'
+        Mock Export-PostureCaSnapshot {
+            $folder = Join-Path $OutRoot "$((Get-Date).ToString('yyyyMMdd-HHmm'))-ca"
+            if (Test-Path $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+            Copy-Item -Path $env:TKP_TEST_AFTER -Destination $folder -Recurse
+            [pscustomobject]@{ Folder = $folder; PolicyCount = 1; Errors = 1 }
+        }
+        $said = @(& $script:Cycle -OutRoot (Join-Path $script:Root 'agree-one') 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$($_.MessageData)" })
+        @($said | Where-Object { $_ -like 'Snapshot: *' }) | Should -BeLike 'Snapshot: * (1 policy, 1 error)'
+    }
+
     It 'compares with the previous run, posts to Teams and fails the job on risk' {
         $out = Join-Path $script:Root 'second'
         New-Item -ItemType Directory -Path $out -Force | Out-Null
         Copy-Item -Path $script:Fx.Before -Destination (Join-Path $out '20260101-0000-ca') -Recurse
         Remove-Item -LiteralPath $env:TKP_TEST_POSTED -ErrorAction SilentlyContinue
         { & $script:Cycle -OutRoot $out -TeamsWebhookUrl 'https://example.invalid/webhook' -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
-            Should -Throw '*9 risk-relevant Conditional Access change(s)*'
+            Should -Throw '*9 risk-relevant Conditional Access changes*'
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -eq 'https://example.invalid/webhook' -and $Method -eq 'Post' }
         $card = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json
-        $card.attachments[0].content.body[0].text | Should -Match '9 risk-relevant change'
+        $card.attachments[0].content.body[0].text | Should -Be 'Conditional Access: 9 risk-relevant changes'
         $card.attachments[0].content.body[2].facts.title | Should -Contain 'breakGlassExclusionRemoved'
         Get-ChildItem -Path $out -Directory | Where-Object Name -ne '20260101-0000-ca' | ForEach-Object { Join-Path $_.FullName 'ca-changes.html' } | Should -Exist
     }
@@ -86,7 +101,7 @@ Describe 'ca-snapshot-cycle.ps1' {
         $r.Notified | Should -Be @('email:graph')
         Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly -ParameterFilter { $Uri -like '*/users/ca-monitor%40contoso.example/sendMail' }
         $payload = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json
-        $payload.message.subject | Should -Match '^Conditional Access: 9 risk-relevant change\(s\) \(00000000-aaaa'
+        $payload.message.subject | Should -Match '^Conditional Access: 9 risk-relevant changes \(00000000-aaaa'
         $payload.message.attachments[0].name | Should -Be 'ca-changes.html'
     }
 
@@ -301,7 +316,7 @@ Describe 'ca-snapshot-cycle.ps1 when Graph refuses the policies read' {
         }
         try {
             { & $script:Cycle -OutRoot $out -KeepRuns 1 -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
-                Should -Throw '*9 risk-relevant Conditional Access change(s)*'
+                Should -Throw '*9 risk-relevant Conditional Access changes*'
         }
         finally { Remove-Item Env:TKP_TEST_NEXT -ErrorAction SilentlyContinue }
         @(Get-ChildItem -Path $out -Directory | ForEach-Object { $_.Name }) | Should -Be @($next) -Because 'a whole night prunes as before'

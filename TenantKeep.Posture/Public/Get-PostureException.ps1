@@ -49,7 +49,7 @@ function Get-PostureException {
             Justification = [string](Get-PostureValue $e 'justification')
             Owner         = [string](Get-PostureValue $e 'owner')
             Approver      = [string](Get-PostureValue $e 'approver')
-            Expires       = $(if ($expires) { $expires.ToString('yyyy-MM-dd') } else { 'no expiry' })
+            Expires       = $(if ($expires) { $expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { 'no expiry' })
             Expired       = $isExpired
         }
     }

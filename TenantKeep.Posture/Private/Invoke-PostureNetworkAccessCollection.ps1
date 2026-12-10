@@ -50,7 +50,7 @@ function Invoke-PostureNetworkAccessCollection {
     $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
     # The type of a linked policy is in a property whose name has a dot in it, which a path cannot name.
     $typeOf = { param($o) [string]$(if ($o -is [System.Collections.IDictionary]) { $o['@odata.type'] } elseif ($o) { $o.'@odata.type' }) }
-    $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' }) }
+    $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) } else { '' }) }
     # One further setting by itself: a read that fails leaves the field empty and the others read.
     $try = { param([string] $What, [scriptblock] $Read) try { & $Read } catch { Write-Verbose "Global Secure Access $What not read: $($_.Exception.Message)"; $null } }
     # What is assigned to a service principal: whether anything is, and which groups, read a page at a time. The people
@@ -328,7 +328,7 @@ function Invoke-PostureNetworkAccessCollection {
         # Deployments of the last 30 days: how many, and how many failed.
         $deployments = & $tryKept 'DeploymentsRecent' 'deployments' { , @(& $get 'networkAccess/deployments' | Where-Object { $when = $(if (& $v $_ 'deploymentEndDateTime') { & $v $_ 'deploymentEndDateTime' } else { & $v $_ 'lastModifiedDateTime' }); $when -and (ConvertTo-PostureUtcDateTime $when) -ge $since }) }
         # Devices the service has seen in the last week (verify the function and its field on a live run).
-        $stamp = { param([datetime] $d) $d.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        $stamp = { param([datetime] $d) $d.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
         $devices = & $try 'device usage' { & $v (& $one "networkAccess/reports/getDeviceUsageSummary(startDateTime=$(& $stamp $AsOf.AddDays(-7)),endDateTime=$(& $stamp $AsOf),activityPivotDateTime=$(& $stamp $AsOf.AddDays(-1)))") 'totalDeviceCount' }
         & $saveOne ([ordered]@{
                 RemoteNetworks            = $rn.Count

@@ -26,7 +26,7 @@ function ConvertTo-PostureReportMarkdown {
     $step = { param([object] $Text, [object] $Card) ConvertTo-PostureMarkdownStep -Text ([string]$Text) -Code @($(if ($Card.Contains('code')) { $Card['code'] })) }
     $url = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Url }
     $effortWord = @{ S = 'quick fix'; M = 'planned change'; L = 'project' }
-    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
+    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture) + ' UTC' } else { 'unknown' } }
     $table = {
         param([string[]] $Headers, [object[]] $Rows)
         & $line "| $(@($Headers | ForEach-Object { & $esc $_ }) -join ' | ') |"
@@ -379,7 +379,7 @@ function ConvertTo-PostureReportMarkdown {
     & $line '### Exceptions'
     & $line
     if (@($a.exceptions).Count -eq 0) { & $line 'None.'; & $line }
-    else { & $table @('Check', 'Object', 'Justification', 'Owner', 'Approver', 'Expires', 'Expired') @($a.exceptions | ForEach-Object { , @($_.check, $_.object, $_.justification, $_.owner, $_.approver, $(if ($_.expires) { $_.expires.ToString('yyyy-MM-dd') } else { '' }), $(if ($_.expired) { 'yes' } else { 'no' })) }) }
+    else { & $table @('Check', 'Object', 'Justification', 'Owner', 'Approver', 'Expires', 'Expired') @($a.exceptions | ForEach-Object { , @($_.check, $_.object, $_.justification, $_.owner, $_.approver, $(if ($_.expires) { $_.expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { '' }), $(if ($_.expired) { 'yes' } else { 'no' })) }) }
     & $line '### Checks not evaluated'
     & $line
     if (@($a.notEvaluated).Count -eq 0) { & $line 'None.'; & $line }
@@ -399,14 +399,14 @@ function ConvertTo-PostureReportMarkdown {
         & $line '### Run health'
         & $line
         if (@($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. After granting a role, collect only what failed: $(& $code $rh.resume)" }
-        elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. None of them is fixed by collecting again the same way: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in. A row that can be read another way says how." }
-        else { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. None of them is fixed by collecting again: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in." }
+        elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. $(if (@($rh.failures).Count -eq 1) { 'It is not fixed by collecting again the same way: it waits' } else { 'None of them is fixed by collecting again the same way: each waits' }) for a licence the tenant does not have, or for a read Microsoft does not give this sign-in. A row that can be read another way says how." }
+        else { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. $(if (@($rh.failures).Count -eq 1) { 'It is not fixed by collecting again: it waits' } else { 'None of them is fixed by collecting again: each waits' }) for a licence the tenant does not have, or for a read Microsoft does not give this sign-in." }
         & $line
         & $table @('Domain', 'Step', 'Why', 'What to do') @($rh.failures | ForEach-Object { , @($_.collector, $_.step, $_.causeLabel, $_.advice) })
         $approve = @($rh.failures | Where-Object { $_.Contains('approve') -and $_.approve } | ForEach-Object { [string]$_.approve } | Select-Object -Unique)
         if ($approve.Count -gt 0) { & $line; & $line "A Global Administrator approves the TenantKeep app again here: $(& $url $approve[0])" }
         if ($rh.Contains('notAttemptedAfterFailure') -and @($rh.notAttemptedAfterFailure).Count) {
-            & $line; & $line "Not attempted, because a step they read from failed: $(Format-PostureCount @($rh.notAttemptedAfterFailure).Count 'step. It is' 'steps. They are') read when it is."; & $line
+            & $line; & $line "$(Format-PostureCount @($rh.notAttemptedAfterFailure).Count 'step was not attempted, because a step it reads from failed. It is' 'steps were not attempted, because a step they read from failed. They are') read when it is."; & $line
             & $table @('Domain', 'Step not attempted', 'Why') @(foreach ($x in $rh.notAttemptedAfterFailure) { , @($x.collector, $x.step, $x.reason) })
         }
     }

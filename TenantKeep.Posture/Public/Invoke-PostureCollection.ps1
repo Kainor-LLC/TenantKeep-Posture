@@ -346,7 +346,7 @@ function Invoke-PostureCollection {
             $endedSignIn = Get-PostureEndedSignIn -Collector $Name
             if ($endedSignIn) {
                 $left = $script:PostureStepsSkipped - $skipped0
-                $message = "The sign-in ended at $($endedSignIn.utc.ToString('HH:mm')) UTC: $(([string]$endedSignIn.reason).TrimEnd('.')). $(Format-PostureCount $left "step of $Name was" "steps of $Name were") not attempted. $(Get-PostureResumeCommand) carries on after a new sign-in."
+                $message = "The sign-in ended at $($endedSignIn.utc.ToString('HH:mm', [cultureinfo]::InvariantCulture)) UTC: $(([string]$endedSignIn.reason).TrimEnd('.')). $(Format-PostureCount $left "step of $Name was" "steps of $Name were") not attempted. $(Get-PostureResumeCommand) carries on after a new sign-in."
                 # The console and errors.txt name the folder; what a later report reads keeps {run} (Invoke-PostureStep).
                 $shown = Resolve-PostureResumeCommand -Text $message -Folder $folder
                 Write-Warning "${Name}: $shown"

@@ -1263,6 +1263,12 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $row = & $script:Sp 'Intranet' 'own'; $row.Remove('Secrets'); $row.Remove('Certs')
         $old = & $script:Judge 'identity' @{ '10-service-principals' = @($row) }
         foreach ($id in 'ID-045', 'ID-046') { $old[$id].status | Should -Be 'notEvaluated'; $old[$id].reason | Should -Match 'Collect Entra again' -Because $id }
+        # A row that does not say how many secrets it has leaves the check with no answer, and is never written as
+        # having 0 of them.
+        $half = & $script:Sp 'Vendor ERP' 'vendor' 0 1; $half.Remove('Secrets')
+        $mixed = (& $script:Judge 'identity' @{ '10-service-principals' = @((& $script:Sp 'Vendor CRM' 'vendor' 1 0), $half) })['ID-045']
+        $mixed.status | Should -Be 'notEvaluated'
+        ($mixed | ConvertTo-Json -Depth 8) | Should -Not -Match 'Vendor ERP: 0 secrets|0 secrets, 1 certificate'
     }
 
     It 'ID-045 and ID-046 leave out the token signing certificate of a SAML application' {

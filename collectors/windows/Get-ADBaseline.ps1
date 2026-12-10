@@ -36,7 +36,7 @@
 [CmdletBinding()]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactive jump-box script; the console is the only host and the output is a progress listing')]
 param(
-    [string] $OutputPath = (Join-Path (Get-Location) "ad-baseline-$((Get-Date).ToString('yyyyMMdd-HHmm'))"),
+    [string] $OutputPath = (Join-Path (Get-Location) "ad-baseline-$((Get-Date).ToString('yyyyMMdd-HHmm', [cultureinfo]::InvariantCulture))"),
     [ValidateRange(1, 3650)] [int] $StaleDays = 90,
     [string] $Server
 )

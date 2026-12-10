@@ -145,14 +145,14 @@ if (-not $SkipModuleImport) {
     if (Test-Path $zip) { Remove-Item $zip -Force }
     # Automation expects the module folder at the zip root (module.psd1 directly inside).
     Compress-Archive -Path (Join-Path $staged '*') -DestinationPath $zip
-    $blobName = "TenantKeep.Posture-$version-$((Get-Date).ToString('yyyyMMddHHmm')).zip"
+    $blobName = "TenantKeep.Posture-$version-$((Get-Date).ToString('yyyyMMddHHmm', [cultureinfo]::InvariantCulture)).zip"
     # The deployer's blob role comes from the same deployment; RBAC can take a minute or two to propagate.
     $attempt = 0
     while ($true) {
         try { $null = Invoke-Az storage blob upload --account-name $storageAccount --container-name modules --name $blobName --file $zip --auth-mode login --overwrite true -o none; break }
         catch { if (++$attempt -ge 8) { throw }; Write-Host "Waiting for blob data access to propagate ($attempt)"; Start-Sleep -Seconds 20 }
     }
-    $expiry = (Get-Date).ToUniversalTime().AddHours(2).ToString('yyyy-MM-ddTHH:mmZ')
+    $expiry = (Get-Date).ToUniversalTime().AddHours(2).ToString('yyyy-MM-ddTHH:mmZ', [cultureinfo]::InvariantCulture)
     $sas = (Invoke-Az storage blob generate-sas --account-name $storageAccount --container-name modules --name $blobName --permissions r --expiry $expiry --auth-mode login --as-user --full-uri -o tsv) | Select-Object -Last 1
     $sas = [string]$sas
     $sas = $sas.Trim('"')
@@ -235,7 +235,7 @@ if ($IncludePosture) {
 # 6. Wait for the imports. Automation has failed a good import on its side (a 500 or a timeout while storing the content)
 # and passed the same import on the next try, so a failed import is sent again, twice at most.
 if ($imports.Count -gt 0) {
-    Write-Host "Waiting for $($imports.Count) package import(s) in $runtimeEnv (up to $ImportWaitMinutes minutes)"
+    Write-Host "Waiting for $($imports.Count) package $(if ($imports.Count -eq 1) { 'import' } else { 'imports' }) in $runtimeEnv (up to $ImportWaitMinutes minutes)"
     $deadline = (Get-Date).AddMinutes($ImportWaitMinutes)
     while (@($imports | Where-Object State -EQ 'Importing').Count -gt 0 -and (Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 20

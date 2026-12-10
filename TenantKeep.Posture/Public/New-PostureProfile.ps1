@@ -119,7 +119,7 @@ function New-PostureProfile {
 
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
-    if ($PSBoundParameters.ContainsKey('BreakGlassTestedUtc') -and $BreakGlassTestedUtc.ToUniversalTime().Date -gt [datetime]::UtcNow.Date) { throw "The break-glass test date $($BreakGlassTestedUtc.ToString('yyyy-MM-dd')) is in the future." }
+    if ($PSBoundParameters.ContainsKey('BreakGlassTestedUtc') -and $BreakGlassTestedUtc.ToUniversalTime().Date -gt [datetime]::UtcNow.Date) { throw "The break-glass test date $($BreakGlassTestedUtc.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)) is in the future." }
 
     $defaults = [ordered]@{
         clientName            = $null
@@ -226,7 +226,7 @@ function New-PostureProfile {
         $skuRows = @(Invoke-PostureGraphRequest -Uri 'subscribedSkus' -ApiVersion 'v1.0')
         $detected = @(Get-PostureLicenseToken -Sku $skuRows)
         $detectedUnknown = Get-PostureUnshownLicence -Sku $skuRows -Held $detected
-        $licenseSource = "graph:$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))"
+        $licenseSource = "graph:$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))"
         if (-not $TenantId) { $defaults.tenantId = [string](Get-MgContext).TenantId }
     }
     if ($null -ne $detected -and -not $PSBoundParameters.ContainsKey('Licenses')) { $defaults.licenses = $detected }

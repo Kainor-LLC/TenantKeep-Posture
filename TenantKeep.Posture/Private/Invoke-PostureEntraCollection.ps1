@@ -389,7 +389,7 @@ function Invoke-PostureEntraCollection {
                 GroupsHoldingRoles = $groups.get_Count(); GroupsRead = $groups.get_Count() - $notRead.Count; GroupsNotRead = @($notRead); EligibleMembersNotRead = @($eligibleNotRead)
             }) '04-role-holders-summary'
         # Both files are written; the step still counts as failed so Run Health shows what was not read.
-        if ($notRead.Count -gt 0) { throw "The members of $(Format-PostureCount $notRead.Count 'group that holds' 'groups that hold') a role could not be read, so the people who hold it through them are unknown: $firstError" }
+        if ($notRead.Count -gt 0) { throw "The members of $(Format-PostureCount $notRead.Count 'group that holds a role could not be read, so who holds the role through that group is' 'groups that hold a role could not be read, so who holds a role through those groups is') unknown: $firstError" }
         if ($eligibleNotRead.Count -gt 0) { throw "Who can join $(Format-PostureCount $eligibleNotRead.Count 'group that holds' 'groups that hold') a role through PIM for Groups could not be read: $firstError" }
     } | Out-Null
 
@@ -1370,7 +1370,7 @@ function Invoke-PostureEntraCollection {
         } | Out-Null
     }
     Invoke-PostureStep -Label 'Risk detections' -Folder $Folder -Script {
-        $since = $AsOf.AddDays(-$RiskDetectionDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $since = $AsOf.AddDays(-$RiskDetectionDays).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
         $null = & $streamed "identityProtection/riskDetections?`$filter=activityDateTime ge $since&`$top=500" "11-risk-detections-$($RiskDetectionDays)d" { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskEventType = (& $given $_ 'riskEventType'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); DetectionTimingType = (& $given $_ 'detectionTimingType'); ActivityDateTime = (& $given $_ 'activityDateTime'); IPAddress = (& $given $_ 'ipAddress'); Country = (& $given $_ 'location.countryOrRegion') } }
     } | Out-Null
 

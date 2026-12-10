@@ -70,7 +70,7 @@ function Get-PostureDevicesFact {
         if ([string](Get-PostureValue $row 'AccountEnabled') -eq 'False') { return }
         $e.enabled++
         switch ([string](Get-PostureValue $row 'JoinType')) { 'EntraJoined' { $e.entraJoined++ } 'HybridJoined' { $e.hybridJoined++ } 'Registered' { $e.registered++ } }
-        if (Test-PostureTrue (Get-PostureValue $row 'Stale')) { $staleList.Add([ordered]@{ name = (Get-PostureValue $row 'DisplayName'); detail = "$((Get-PostureValue $row 'JoinType')), $((Get-PostureValue $row 'OperatingSystem')), last sign-in $(if ((Get-PostureValue $row 'ApproximateLastSignInDateTime')) { (ConvertTo-PostureUtcDateTime (Get-PostureValue $row 'ApproximateLastSignInDateTime')).ToString('yyyy-MM-dd') } else { 'never' })" }) }
+        if (Test-PostureTrue (Get-PostureValue $row 'Stale')) { $staleList.Add([ordered]@{ name = (Get-PostureValue $row 'DisplayName'); detail = "$((Get-PostureValue $row 'JoinType')), $((Get-PostureValue $row 'OperatingSystem')), last sign-in $(if ((Get-PostureValue $row 'ApproximateLastSignInDateTime')) { (ConvertTo-PostureUtcDateTime (Get-PostureValue $row 'ApproximateLastSignInDateTime')).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { 'never' })" }) }
         if ([string](Get-PostureValue $row 'OperatingSystem') -eq 'Windows') { $null = $entraWindowsNames.Add([string](Get-PostureValue $row 'DisplayName')) }
         if ([string](Get-PostureValue $row 'OperatingSystem') -match '(?i)^mac' -and -not (Test-PostureTrue (Get-PostureValue $row 'Stale'))) {
             $macs.inUse++
@@ -318,8 +318,8 @@ function Get-PostureDevicesFact {
         $unsynced = @($vppRows | Where-Object { (& $syncOf $_) -eq 'late' })
         $syncUnsaid = @($vppRows | Where-Object { (& $syncOf $_) -eq 'unsaid' }).Count
         $facts.vppTokensNotSyncing = $(if ($null -eq $vpp -or ($unsynced.Count -eq 0 -and $syncUnsaid -gt 0)) { $null } else { $unsynced.Count })
-        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $(Format-PostureCount $facts.applePushCertDays 'day' 'days')"; moduleLabel = $true } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = "expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime')).ToString('yyyy-MM-dd'))" } }) +
-            @($unsynced | ForEach-Object { $last = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'LastSyncDateTime'); [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = $(if ($last) { "last synced $($last.ToString('yyyy-MM-dd'))" } else { 'has never synced' }) } }))
+        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $(Format-PostureCount $facts.applePushCertDays 'day' 'days')"; moduleLabel = $true } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = "expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime')).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } }) +
+            @($unsynced | ForEach-Object { $last = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'LastSyncDateTime'); [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = $(if ($last) { "last synced $($last.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } else { 'has never synced' }) } }))
     }
 
     # Enrollment restrictions
@@ -953,7 +953,7 @@ function Get-PostureDevicesFact {
         $facts.certificateConnectorsSilent = $(if ((Test-PostureRowValue $connectorList 'State') -and (Test-PostureRowPresent $connectorList 'DaysSinceLastConnection')) { $silent.Count } else { $null })
         $affected.certificateConnectorsSilent = @($silent | ForEach-Object {
                 $heard = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'LastConnectionDateTime')
-                [ordered]@{ name = "$([string](Get-PostureValue $_ 'DisplayName'))$(if (Get-PostureValue $_ 'MachineName') { " on $([string](Get-PostureValue $_ 'MachineName'))" })"; detail = $(if ($heard) { "last heard from $($heard.ToString('yyyy-MM-dd'))" } else { 'never heard from' }) + $(if ([string](Get-PostureValue $_ 'State') -eq 'inactive') { ', inactive' } else { '' }) }
+                [ordered]@{ name = "$([string](Get-PostureValue $_ 'DisplayName'))$(if (Get-PostureValue $_ 'MachineName') { " on $([string](Get-PostureValue $_ 'MachineName'))" })"; detail = $(if ($heard) { "last heard from $($heard.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } else { 'never heard from' }) + $(if ([string](Get-PostureValue $_ 'State') -eq 'inactive') { ', inactive' } else { '' }) }
             })
     }
 

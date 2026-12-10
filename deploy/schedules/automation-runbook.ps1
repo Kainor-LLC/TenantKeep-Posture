@@ -183,7 +183,7 @@ try {
         throw (Get-CaNotReadMessage -NotRead $notRead -Where "$containerName/$(Split-Path $result.Snapshot -Leaf)/")
     }
     if ($result -and $result.HasRiskRelevantChanges) {
-        throw "$($result.RiskRelevantCount) risk-relevant Conditional Access change(s). Report uploaded to $containerName/$(Split-Path $result.Snapshot -Leaf)/ca-changes.html"
+        throw "$($result.RiskRelevantCount) risk-relevant Conditional Access $(if ($result.RiskRelevantCount -eq 1) { 'change' } else { 'changes' }). Report uploaded to $containerName/$(Split-Path $result.Snapshot -Leaf)/ca-changes.html"
     }
     $result
 }

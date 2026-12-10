@@ -169,8 +169,6 @@ function Get-PostureCaFact {
     $unread = { param($g) $g -is [System.Collections.IDictionary] -and $g.Contains('membersUnread') -and $g['membersUnread'] -eq $true }
     $unreadIn = { param($p) @(@($p.assignments.excludeGroups) | Where-Object { & $unread $_ }) }
     $again = "Take the snapshot again ($(Get-PostureResumeCommand -Collector Entra), or Export-PostureCaSnapshot)."
-    # A count with its words, singular or plural, and the verb that agrees: & $count 2 'policy asks' 'policies ask'.
-    $count = { param([int] $N, [string] $One, [string] $Many) "$N $(if ($N -eq 1) { $One } else { $Many })" }
     # What a policy for all users, or for administrators, leaves out beyond what it may, by name. thresholds.policyExclusions
     # 'microsoft' (the default) allows what Microsoft's own pages leave out: the break-glass accounts; the directory
     # sync accounts (Require MFA for all users, 2026-03-24); guests, when another policy asks the same of every kind of
@@ -322,7 +320,7 @@ function Get-PostureCaFact {
     $unknownTypes = @($legacyUnknown | ForEach-Object { @($_.conditions.clientAppTypes) })
     if ($legacyOpen.Count -gt 0 -and @($legacyOpen | Where-Object { $_ -notin $unknownTypes }).Count -eq 0) {
         $names = @($legacyUnknown | ForEach-Object { & $unreadIn $_ } | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
-        $notEvaluated['CA-001'] = "Legacy authentication is blocked by $(& $count $legacyUnknown.Count 'policy that excludes' 'policies that exclude') a group whose members could not be read ($($names -join ', ')), so whether the exclusions stay under the threshold is not known. $again"
+        $notEvaluated['CA-001'] = "Legacy authentication is blocked by $(Format-PostureCount $legacyUnknown.Count 'policy that excludes' 'policies that exclude') a group whose members could not be read ($($names -join ', ')), so whether the exclusions stay under the threshold is not known. $again"
     }
 
     # CA-002 MFA for all users: asked of every user at every sign-in to every resource, by one enabled policy or by
@@ -340,7 +338,7 @@ function Get-PostureCaFact {
         $facts[$want.fact] = $(if ($open.Count -eq 0) { $known.Count } else { 0 })
         if ($open.Count -gt 0 -and $sound.Count -gt $known.Count -and @(& $union @($sound + $blockers)).Count -eq 0) {
             $facts[$want.fact] = $null
-            $notEvaluated[$want.id] = "$(& $count ($sound.Count - $known.Count) 'enabled policy for all users asks' 'enabled policies for all users ask') for MFA beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+            $notEvaluated[$want.id] = "$(Format-PostureCount ($sound.Count - $known.Count) 'enabled policy for all users asks' 'enabled policies for all users ask') for MFA beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
         }
         # A policy on risk does what it is for: it is named only where nothing asks at every sign-in.
         $affected[$want.list] = @(@($asking | Where-Object { $open.Count -gt 0 -or @(& $narrowedBy $_) -notcontains 'a risk condition' } | ForEach-Object { $why = & $shortOf $_ $level; if ($why) { & $label $_ $why } }) +
@@ -370,7 +368,7 @@ function Get-PostureCaFact {
     $facts.adminRolesPhishingResistant = $adminRoles.Count - $roleGaps.Count
     if ($rolesUnsaid.Count -gt 0 -and $rolesUnsaid.Count -eq $roleGaps.Count) {
         $facts.adminRolesPhishingResistant = $null
-        $notEvaluated['CA-003'] = "The policies for $(& $count $rolesUnsaid.Count 'administrator role' 'administrator roles') ask for phishing-resistant MFA beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+        $notEvaluated['CA-003'] = "The policies for $(Format-PostureCount $rolesUnsaid.Count 'administrator role' 'administrator roles') ask for phishing-resistant MFA beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
     }
     $affected.adminRolesWithoutPhishingResistant = @(foreach ($role in @($roleGaps.get_Keys())) { [ordered]@{ name = $role; detail = $roleGaps[$role] } })
 
@@ -433,7 +431,7 @@ function Get-PostureCaFact {
     $platformsOpen = @($platformsInScope | Where-Object { $_ -notin $coveredPlatforms })
     if ($platformsOpen.Count -gt 0 -and @($platformsOpen | Where-Object { -not (& $onPlatform $complianceUnsaid $_) }).Count -eq 0) {
         $facts.devicePlatformsWithCompliance = $null
-        $notEvaluated['CA-005'] = "$(& $count $complianceUnsaid.Count 'enabled policy asks' 'enabled policies ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+        $notEvaluated['CA-005'] = "$(Format-PostureCount $complianceUnsaid.Count 'enabled policy asks' 'enabled policies ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
     }
     else { $facts.devicePlatformsWithCompliance = $coveredPlatforms.Count }
     $affected.devicePlatformsWithoutCompliance = @($platformsInScope | Where-Object { $_ -notin $coveredPlatforms } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ($everywhere) { 'no enabled policy requires a compliant or hybrid joined device for every cloud app on every platform' } else { 'no enabled policy requires a compliant device for Office 365 on this platform' }) } })
@@ -624,7 +622,7 @@ function Get-PostureCaFact {
     $facts.policiesReachingBreakGlass = $reaching
     $noNames = 'The profile names no break-glass account, so accounts and groups whose name says break-glass or emergency were taken for them. Name them in the profile to have each one checked.'
     if ($unsure.Count -gt 0) {
-        $how = "Whether $(& $count $unsure.Count 'enabled policy applies' 'enabled policies apply') to a break-glass account is not known, because the members of a group or the holders of a role were not read: $(@($unsure | Sort-Object | Select-Object -First 5) -join ', ')$(if ($unsure.Count -gt 5) { " and $($unsure.Count - 5) more" })"
+        $how = "Whether $(Format-PostureCount $unsure.Count 'enabled policy applies' 'enabled policies apply') to a break-glass account is not known, because the members of a group or the holders of a role were not read: $(@($unsure | Sort-Object | Select-Object -First 5) -join ', ')$(if ($unsure.Count -gt 5) { " and $($unsure.Count - 5) more" })"
         if ($missed.Count -eq 0) { $notEvaluated['CA-012'] = "$how. Leave the accounts out of each by name, or through a group the profile names beside them (breakGlass), or collect Entra and take the snapshot with -IncludeMembers." }
         else { $notes['CA-012'] = "Judged on the other policies. $how." }
     }
@@ -669,7 +667,7 @@ function Get-PostureCaFact {
     $facts.registrationPolicies = $registrationAny.Count
     $facts.registrationPoliciesManagedDevice = $registrationManaged.Count
     $facts.registrationProtected = $(if ([string]$t.registrationControl -ne 'managedDevice') { $registrationAny.Count -gt 0 } elseif ($registrationManaged.Count -gt 0) { $true } elseif ($registrationUnsaid.Count -gt 0) { $null } else { $false })
-    if ($null -eq $facts.registrationProtected) { $notEvaluated['CA-017'] = "$(& $count $registrationUnsaid.Count 'enabled policy on registering security information asks' 'enabled policies on registering security information ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
+    if ($null -eq $facts.registrationProtected) { $notEvaluated['CA-017'] = "$(Format-PostureCount $registrationUnsaid.Count 'enabled policy on registering security information asks' 'enabled policies on registering security information ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
 
     # CA-036: MFA for registering or joining a device asked by Conditional Access, and there alone (Zero Trust
     # Assessment 21872, Maester's MT.1061). Microsoft's page (Require MFA for device registration, 2026-03-24): a policy
@@ -697,7 +695,7 @@ function Get-PostureCaFact {
             if ([string]$facts.deviceRegistrationMfaSetting -eq 'required') { $registerDevice | ForEach-Object { & $label $_ 'targets Register or join devices while the device settings also require MFA to register or join' } }
             elseif ($facts.deviceRegistrationMfaPolicies -eq 0) { $registerDevice | ForEach-Object { & $label $_ "targets Register or join devices but $(& $registerShort $_)" } })
         # Said only where it is what leaves the check without an answer: the setting on fails it either way.
-        if ($null -eq $facts.deviceRegistrationMfaPolicies -and [string]$facts.deviceRegistrationMfaSetting -ne 'required') { $notEvaluated['CA-036'] = "$(& $count $registerSound.Count 'enabled policy on registering or joining devices asks' 'enabled policies on registering or joining devices ask') for MFA beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
+        if ($null -eq $facts.deviceRegistrationMfaPolicies -and [string]$facts.deviceRegistrationMfaSetting -ne 'required') { $notEvaluated['CA-036'] = "$(Format-PostureCount $registerSound.Count 'enabled policy on registering or joining devices asks' 'enabled policies on registering or joining devices ask') for MFA beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
     }
 
     # CA-016: device code sign-in blocked for everyone. Read from the snapshot as Graph sent it: the policy model leaves
@@ -756,7 +754,7 @@ function Get-PostureCaFact {
     $retiredUnsaid = @($retiredBeside | Where-Object { [string]$_.grant.operator -notin 'AND', 'OR' })
     $retiredNeeded = @($retiredGrant | Where-Object { $_ -notin $retiredBeside -or [string]$_.grant.operator -eq 'AND' })
     $facts.retiredGrantPolicies = $(if ($retiredNeeded.Count -eq 0 -and $retiredUnsaid.Count -gt 0) { $null } else { $retiredNeeded.Count })
-    if ($null -eq $facts.retiredGrantPolicies) { $notEvaluated['CA-019'] = "$(& $count $retiredUnsaid.Count 'enabled policy asks' 'enabled policies ask') for the retired approved client app grant beside app protection, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
+    if ($null -eq $facts.retiredGrantPolicies) { $notEvaluated['CA-019'] = "$(Format-PostureCount $retiredUnsaid.Count 'enabled policy asks' 'enabled policies ask') for the retired approved client app grant beside app protection, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
     $affected.retiredGrantPolicies = @($retiredNeeded | ForEach-Object { & $label $_ 'needs the retired approved client app grant: still enforced, and it can no longer be edited' })
 
     # CA-020: user risk and sign-in risk in one policy. A policy applies only when every condition is met, so this
@@ -804,7 +802,7 @@ function Get-PostureCaFact {
     $appControlKnown = @($appControl | Where-Object { (& $appControlKind $_) -in 'mcasConfigured', 'blockDownloads' })
     $appControlUnsaid = @($appControl | Where-Object { (& $appControlKind $_) -notin 'mcasConfigured', 'blockDownloads', 'monitorOnly' })
     $facts.appControlPolicies = $(if ($appControlKnown.Count -gt 0 -or $appControlUnsaid.Count -eq 0) { $appControlKnown.Count } else { $null })
-    if ($null -eq $facts.appControlPolicies) { $notEvaluated['CA-040'] = "$(& $count $appControlUnsaid.Count 'enabled policy uses' 'enabled policies use') Defender for Cloud Apps session control, and the snapshot does not say what it does (cloudAppSecurityType). $again" }
+    if ($null -eq $facts.appControlPolicies) { $notEvaluated['CA-040'] = "$(Format-PostureCount $appControlUnsaid.Count 'enabled policy uses' 'enabled policies use') Defender for Cloud Apps session control, and the snapshot does not say what it does (cloudAppSecurityType). $again" }
     $affected.appControlMonitorOnly = @(if ($facts.appControlPolicies -eq 0) { $appControl | ForEach-Object { & $label $_ 'uses session control that only watches (monitor only)' } })
     # Nobody is asked to use a product the tenant is not known to hold.
     if ($facts.appControlPolicies -eq 0 -and $tokens -notcontains 'MDCA') {
@@ -880,7 +878,7 @@ function Get-PostureCaFact {
     $facts.managedDevicePlatformsRequired = $devicePlatforms.Count
     if (@($deviceOpen | Where-Object { & $holds $deviceUnsaid $_ }).Count -gt 0) {
         $facts.managedDevicePlatformsCovered = $null
-        $notEvaluated['CA-035'] = "$(& $count $deviceUnsaid.Count 'enabled policy for all users and all resources asks' 'enabled policies for all users and all resources ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+        $notEvaluated['CA-035'] = "$(Format-PostureCount $deviceUnsaid.Count 'enabled policy for all users and all resources asks' 'enabled policies for all users and all resources ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
     }
     else { $facts.managedDevicePlatformsCovered = $deviceHeld.Count }
     # The policies that ask for a managed device and fall short, each with what it lacks and the platforms still open.
@@ -951,7 +949,7 @@ function Get-PostureCaFact {
     $facts.adminDevicePlatformsCovered = $devicePlatforms.Count - $adminOpen.Count
     if ($adminOpen.Count -gt 0 -and @($adminOpen | Where-Object { -not (& $holds $adminDeviceUnsaid $_) }).Count -eq 0) {
         $facts.adminDevicePlatformsCovered = $null
-        $notEvaluated['CA-037'] = "$(& $count $adminDeviceUnsaid.Count 'enabled policy for the administrator roles asks' 'enabled policies for the administrator roles ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+        $notEvaluated['CA-037'] = "$(Format-PostureCount $adminDeviceUnsaid.Count 'enabled policy for the administrator roles asks' 'enabled policies for the administrator roles ask') for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
     }
     $affected.adminDevicePoliciesShort = @(if ($adminOpen.Count -gt 0) {
             $asksForDevice | ForEach-Object {
@@ -1095,7 +1093,7 @@ function Get-PostureCaFact {
     $facts.appProtectionForIos = $(if (& $coversIn $protectedApps 'iOS') { $true } elseif (& $coversIn $undecided 'iOS') { $null } else { $false })
     $facts.appProtectionForAndroid = $(if (& $coversIn $protectedApps 'android') { $true } elseif (& $coversIn $undecided 'android') { $null } else { $false })
     if ($facts.appProtectionForIos -ne $false -and $facts.appProtectionForAndroid -ne $false -and ($null -eq $facts.appProtectionForIos -or $null -eq $facts.appProtectionForAndroid)) {
-        $notEvaluated['CA-029'] = "$(& $count $undecided.Count 'enabled policy asks' 'enabled policies ask') for an app protection policy beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+        $notEvaluated['CA-029'] = "$(Format-PostureCount $undecided.Count 'enabled policy asks' 'enabled policies ask') for an app protection policy beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
     }
 
     # CA-033 (Maester's MT.1020): the directory synchronization accounts left out of every enabled policy for all
@@ -1122,8 +1120,8 @@ function Get-PostureCaFact {
         $roleUnsaid = @($assigned | Where-Object { -not (Test-PostureRowValue $_ 'RoleDefinitionId') })
         $syncRows = @($assigned | Where-Object { [string](Get-PostureValue $_ 'RoleDefinitionId') -in $syncRoleIds })
         $holderUnsaid = @($syncRows | Where-Object { -not (Test-PostureRowValue $_ 'PrincipalType', 'PrincipalId') })
-        if ($roleUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$(& $count $roleUnsaid.Count 'row of the role assignments does not say which role it assigns' 'rows of the role assignments do not say which role they assign'), so who holds the directory synchronization roles is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
-        elseif ($holderUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$(& $count $holderUnsaid.Count 'assignment of a directory synchronization role does not say what holds it' 'assignments of a directory synchronization role do not say what holds them'). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        if ($roleUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$(Format-PostureCount $roleUnsaid.Count 'row of the role assignments does not say which role it assigns' 'rows of the role assignments do not say which role they assign'), so who holds the directory synchronization roles is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($holderUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$(Format-PostureCount $holderUnsaid.Count 'assignment of a directory synchronization role does not say what holds it' 'assignments of a directory synchronization role do not say what holds them'). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else {
             $syncUsers = @($syncRows | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -ne 'servicePrincipal' } | ForEach-Object { [string](Get-PostureValue $_ 'PrincipalId') } | Sort-Object -Unique)
             # The policy as Graph sends it: a part that is not there is not set up (-AbsentIsAnswer).

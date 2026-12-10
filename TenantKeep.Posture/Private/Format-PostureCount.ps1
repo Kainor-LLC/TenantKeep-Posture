@@ -7,9 +7,10 @@ function Format-PostureCount {
     .DESCRIPTION
         What a customer reads says "1 row does not" and "3 rows do not", never "row(s)". The words given carry the
         noun and, where the sentence needs it, the verb, so that both agree with the count. The count is written as it
-        came: only a count equal to 1 takes the singular, and anything else (0, 2, an empty value) the plural. The
-        Conditional Access provider has its own copy of this ($count in Get-PostureCaFact.ps1); the release check in
-        TenantKeep.Posture.psm1 runs before Private/ loads and writes its one count without it.
+        came: only a count equal to 1 takes the singular, and anything else (0, 2, an empty value) the plural. It is
+        the one copy in the module (tests/NumberAgreement.Tests.ps1 holds the fact providers to it); the release check
+        in TenantKeep.Posture.psm1 runs before Private/ loads and writes its one count without it, and the scripts
+        under deploy/ and collectors/, which do not load Private/, write theirs with a plain if.
     .PARAMETER Count
         The number. Not cast: it is written as it came, so a count that was not read is not written as 0.
     .PARAMETER One

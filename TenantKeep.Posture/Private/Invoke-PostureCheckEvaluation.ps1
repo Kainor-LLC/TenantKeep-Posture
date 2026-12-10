@@ -460,7 +460,7 @@ function Invoke-PostureCheckEvaluation {
             if ($checkLevel.Count -gt 0) {
                 $e = $checkLevel[0]
                 $result.status = 'acceptedRisk'; $result.exception = $e
-                $result.reason = "Accepted risk: $($e.justification) (owner $($e.owner), approver $($e.approver), until $(if ($e.expires) { $e.expires.ToString('yyyy-MM-dd') } else { 'no expiry' }))."
+                $result.reason = "Accepted risk: $($e.justification) (owner $($e.owner), approver $($e.approver), until $(if ($e.expires) { $e.expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { 'no expiry' }))."
             }
             elseif ($result.affected.Count -gt 0) {
                 $names = @($objectLevel | ForEach-Object { $_.object })

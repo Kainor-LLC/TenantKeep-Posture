@@ -66,6 +66,25 @@ Describe 'Test-PostureReadOnly.ps1' {
         @(Import-Csv (Join-Path $TestDrive 'out2' 'unified-audit-changes.csv')).Operations | Should -Be @('Set-Mailbox', 'SharingSet')
     }
 
+    It 'counts records, changes and sign-ins in the singular for one and the plural for several' {
+        # Before 2026-12-09 these lines said "1 record(s)", "change(s)" and "1 time(s)".
+        $lines = { param([string] $Out) @(& $script:Script -TenantId $script:Tid -RunFolder $script:Run -OutputPath (Join-Path $TestDrive $Out) 6>&1 3>$null | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$($_.MessageData)" }) }
+        $env:TKP_RO_AUDIT = ConvertTo-Json -InputObject @(@{ RecordType = 'ExchangeAdmin'; Operations = 'Set-Mailbox'; CreationDate = '2026-11-20T14:10:00Z'; UserIds = 'posture-run@contoso.example'; AuditData = '{}' }) -Compress
+        $env:TKP_RO_DIRECTORY = ConvertTo-Json -Compress -InputObject @(@{ activityDateTime = '2026-11-20T14:13:00Z'; activityDisplayName = 'Update user'; category = 'UserManagement'; result = 'success' })
+        $one = & $lines 'agree-one'
+        $one | Should -Contain 'Unified audit log: 1 record for posture-run@contoso.example, 1 of them a change.'
+        $one | Should -Contain 'Entra directory audit log: 1 change by posture-run@contoso.example.'
+        $one | Should -Contain '  signed in to TenantKeep Posture (e5b148e7-9689-40b2-9b09-9d0bef133049) 1 time'
+        $env:TKP_RO_AUDIT = ConvertTo-Json -Compress -InputObject @(
+            @{ RecordType = 'ExchangeAdmin'; Operations = 'Set-Mailbox'; CreationDate = '2026-11-20T14:10:00Z'; UserIds = 'posture-run@contoso.example'; AuditData = '{}' }
+            @{ RecordType = 'SharePoint'; Operations = 'PageViewed'; CreationDate = '2026-11-20T14:12:00Z'; UserIds = 'posture-run@contoso.example'; AuditData = '{}' }
+        )
+        $env:TKP_RO_DIRECTORY = '[]'
+        $two = & $lines 'agree-two'
+        $two | Should -Contain 'Unified audit log: 2 records for posture-run@contoso.example, 1 of them a change.'
+        $two | Should -Contain 'Entra directory audit log: 0 changes by posture-run@contoso.example.'
+    }
+
     It 'refuses a run folder from another tenant' {
         { & $script:Script -TenantId '44444444-4444-4444-4444-444444444444' -RunFolder $script:Run -OutputPath (Join-Path $TestDrive 'out3') 6>$null 3>$null } | Should -Throw '*is tenant 3333*'
     }

@@ -62,6 +62,18 @@ Describe 'Get-PostureEmailFact' {
         $with.affected.sharedMailboxesSignInEnabled[0].name | Should -Be 's1@a.example'
     }
 
+    It 'EM-018 says one row or several do not say what kind of mailbox it is or they are' {
+        # Before 2026-12-09 one row read "does not say what kind of mailbox they are".
+        $d = Join-Path $script:Root 'no-kind'
+        $row = { param([string] $Upn, [string] $Id, $Kind) $m = @{ UserPrincipalName = $Upn; ExternalDirectoryObjectId = $Id; ForwardingSmtpAddress = $null; ForwardingAddress = $null }; if ($Kind) { $m.RecipientTypeDetails = $Kind }; $m }
+        & $script:Write $d 'exo-02-accepted-domains' @(@{ DomainName = 'a.example'; DomainType = 'Authoritative' })
+        & $script:Write $d '06-users' @(@{ Id = 'id1'; AccountEnabled = $true }, @{ Id = 'id2'; AccountEnabled = $true }, @{ Id = 'id3'; AccountEnabled = $true })
+        & $script:Write $d 'exo-09-mailboxes' @((& $row 's1@a.example' 'id1' 'SharedMailbox'), (& $row 'x@a.example' 'id2' $null))
+        (& $script:Facts $d).notEvaluated['EM-018'] | Should -Match '^1 row of exo-09-mailboxes\.json does not say what kind of mailbox it is, so which are shared is not known\.$'
+        & $script:Write $d 'exo-09-mailboxes' @((& $row 's1@a.example' 'id1' 'SharedMailbox'), (& $row 'x@a.example' 'id2' $null), (& $row 'y@a.example' 'id3' $null))
+        (& $script:Facts $d).notEvaluated['EM-018'] | Should -Match '^2 rows of exo-09-mailboxes\.json do not say what kind of mailbox they are, so which are shared is not known\.$'
+    }
+
     It 'counts a forward to a recipient as external only when the recipient is not one of the mailboxes' {
         # ForwardingAddress names a recipient in the directory: a mailbox of the organisation, or a contact or mail
         # user that may deliver outside. Only the mailbox list is collected, so a recipient it does not hold is not

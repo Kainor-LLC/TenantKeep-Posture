@@ -169,7 +169,7 @@ function Get-PostureHybridFact {
         $affected.mdiOpenHealthIssues = @($openIssues | ForEach-Object {
                 $since = ConvertTo-PostureUtcDateTime (& $v $_ 'CreatedDateTime')
                 $where = @(([string](& $v $_ 'Sensors')) -split ';' | Where-Object { $_ })
-                [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = "$([string](& $v $_ 'Severity')) severity$(if ($since) { ", open since $($since.ToString('yyyy-MM-dd'))" })$(if ($where.Count -gt 0) { "; $(@($where | Select-Object -First 3) -join ', ')$(if ($where.Count -gt 3) { " and $($where.Count - 3) more" })" })" }
+                [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = "$([string](& $v $_ 'Severity')) severity$(if ($since) { ", open since $($since.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" })$(if ($where.Count -gt 0) { "; $(@($where | Select-Object -First 3) -join ', ')$(if ($where.Count -gt 3) { " and $($where.Count - 3) more" })" })" }
             })
     }
 
@@ -371,7 +371,7 @@ function Get-PostureHybridFact {
         if ($said -and -not $last) { $inactive.vague++; return }
         if ($last -and ($null -eq $inactiveBefore -or $last -ge $inactiveBefore)) { return }
         $inactive.count++
-        if ($inactiveList.Count -lt 500) { $inactiveList.Add([ordered]@{ name = [string](& $v $_row 'Name'); detail = $(if ($last) { "last sign-in $($last.ToString('yyyy-MM-dd'))" } else { 'never signed in' }) }) }
+        if ($inactiveList.Count -lt 500) { $inactiveList.Add([ordered]@{ name = [string](& $v $_row 'Name'); detail = $(if ($last) { "last sign-in $($last.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } else { 'never signed in' }) }) }
     }
     if (-not $haveComputers) { & $adMissing @('HY-042') 'ad-06-computers' }
     else {
@@ -389,8 +389,8 @@ function Get-PostureHybridFact {
     else {
         $facts.staleEnabledUsers = & $num $users 'StaleEnabled'; $facts.passwordNeverExpiresHumans = & $num $users 'PasswordNeverExpiresEnabledHumans'; $facts.enabledUsers = & $num $users 'Enabled'; $facts.staleUserPct = & $pct $facts.staleEnabledUsers $facts.enabledUsers
         $staleList = & $load 'ad-07-stale-users'; $neverList = & $load 'ad-07-password-never-expires'
-        $affected.staleEnabledUsers = @(& $rows $staleList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = $(if ((Get-PostureValue $_ 'LastLogon')) { "last logon $([string](Get-PostureValue $_ 'LastLogon'))" } else { 'never signed in' }) } })
-        $affected.passwordNeverExpiresHumans = @(& $rows $neverList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = "password set $([string](Get-PostureValue $_ 'PasswordLastSet'))" } })
+        $affected.staleEnabledUsers = @(& $rows $staleList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = $(if ((Get-PostureValue $_ 'LastLogon')) { "last logon $(Format-PostureUtcTime (Get-PostureValue $_ 'LastLogon'))" } else { 'never signed in' }) } })
+        $affected.passwordNeverExpiresHumans = @(& $rows $neverList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = $(if ($setUtc = Format-PostureUtcTime (Get-PostureValue $_ 'PasswordLastSet')) { "password set $setUtc" } else { 'the evidence does not say when the password was set' }) } })
     }
 
     $trusts = & $load 'ad-01-trusts'
@@ -418,7 +418,7 @@ function Get-PostureHybridFact {
         $trustsSaid = $trustsSaid -and $strange.Count -eq 0
         $facts.trustsWithoutSidFiltering = $(if ($weak.Count -gt 0 -or $trustsSaid) { $weak.Count } else { $null })
         $affected.trustsWithoutSidFiltering = $weak
-        if ($null -eq $facts.trustsWithoutSidFiltering) { $notEvaluated['HY-027'] = $(if ((Test-PostureRowValue $allTrusts 'TrustAttributes') -and $strange.Count -gt 0) { "$(Format-PostureCount $strange.Count 'trust is' 'trusts are') of a kind this version does not know ($(@($strange | ForEach-Object { [string](Get-PostureValue $_ 'TrustType') } | Where-Object { $_ } | Sort-Object -Unique) -join ', ')), so whether SID filtering applies to them is not known." } else { 'ad-01-trusts.json does not say what each trust is set to (TrustAttributes, read since 0.4.1). Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence.' }) }
+        if ($null -eq $facts.trustsWithoutSidFiltering) { $notEvaluated['HY-027'] = $(if ((Test-PostureRowValue $allTrusts 'TrustAttributes') -and $strange.Count -gt 0) { "$(Format-PostureCount $strange.Count 'trust is' 'trusts are') of a kind this version does not know ($(@($strange | ForEach-Object { [string](Get-PostureValue $_ 'TrustType') } | Where-Object { $_ } | Sort-Object -Unique) -join ', ')), so whether SID filtering applies to $(if ($strange.Count -eq 1) { 'it' } else { 'them' }) is not known." } else { 'ad-01-trusts.json does not say what each trust is set to (TrustAttributes, read since 0.4.1). Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence.' }) }
     }
 
     $entra = & $load 'ad-10-entra-accounts'

@@ -33,14 +33,14 @@ function Get-PostureGuestActivity {
     $unknown = @{ state = 'unknown'; why = '' }
     if (-not (Test-PostureValuePresent $Row 'LastInteractiveSignIn')) { return $unknown }
     $made = & $date 'CreatedDateTime'
-    $madeText = $(if ($made) { "; made $($made.ToString('yyyy-MM-dd'))" })
+    $madeText = $(if ($made) { "; made $($made.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" })
 
     $attempt = & $date 'LastInteractiveSignIn'
     $asked = $(if ($attempt) { $attempt } else { $made })
-    if ($asked -and $asked -lt $Cutoff) { return @{ state = 'inactive'; why = $(if ($attempt) { "last sign-in $($attempt.ToString('yyyy-MM-dd'))" } else { "never signed in$madeText" }) } }
+    if ($asked -and $asked -lt $Cutoff) { return @{ state = 'inactive'; why = $(if ($attempt) { "last sign-in $($attempt.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } else { "never signed in$madeText" }) } }
 
     $success = & $date 'LastSuccessfulSignIn'
-    if ($success -and $success -lt $Cutoff) { return @{ state = 'inactive'; why = "last successful sign-in $($success.ToString('yyyy-MM-dd')); an attempt since did not succeed" } }
+    if ($success -and $success -lt $Cutoff) { return @{ state = 'inactive'; why = "last successful sign-in $($success.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)); an attempt since did not succeed" } }
     $yearOne = -not $success -and [string](Get-PostureValue $Row 'LastSuccessfulSignIn')
     if ($yearOne) { return @{ state = 'inactive'; why = "no successful sign-in on record$madeText" } }
     if (-not $asked) { return $unknown }

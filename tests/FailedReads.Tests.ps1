@@ -304,6 +304,34 @@ Describe 'The Azure subscription list refused' {
         @(Get-Content -LiteralPath (Join-Path $script:NoList 'errors.txt') | Where-Object { $_ -match "^($($script:PerSubscription -join '|')) ::" }) | Should -BeNullOrEmpty -Because 'the step that failed is the one Run Health asks to grant'
     }
 
+    It 'speaks of one step that failed, and one not attempted after it, in the singular' {
+        # Before 2026-12-09 one step read "none of them is fixed", "says why for each" and, in report.md, "a step they
+        # read from failed: 1 step. It is read when it is."
+        $rh = $script:NoListReport.Report.runHealth
+        $saved = @{ failures = $rh.failures; after = $rh.notAttemptedAfterFailure }
+        try {
+            $first = @($saved.failures)[0]
+            $one = [ordered]@{}; foreach ($k in @($first.get_Keys())) { $one[$k] = $first[$k] }
+            $one['cause'] = 'license'; $one['otherWay'] = $false
+            $rh.failures = @($one); $rh.notAttemptedAfterFailure = @(@($saved.after)[0])
+            $render = { InModuleScope TenantKeep.Posture -Parameters @{ M = $script:NoListReport.Report } { param($M) @{ Html = (ConvertTo-PostureReportHtml -Report $M); Markdown = (ConvertTo-PostureReportMarkdown -Report $M) } } }
+            $out = & $render
+            $out.Html | Should -Match '1 step could not be read</strong> \(.*\)\. The checks that depend on it say not evaluated\. <a href="#health">Run Health</a> says why; it is not fixed by collecting again\.</div>'
+            $out.Html | Should -Match '<p>1 step could not be read\. The row says why\. It is not fixed by collecting again: it waits for a licence'
+            $out.Html | Should -Match '<p>1 step was not attempted, because a step it reads from failed\. It is read when it is:</p>'
+            $out.Markdown | Should -Match '1 step could not be read\. It is not fixed by collecting again: it waits for a licence'
+            $out.Markdown | Should -Match '1 step was not attempted, because a step it reads from failed\. It is read when it is\.'
+            $one['otherWay'] = $true
+            $out = & $render
+            $out.Html | Should -Match 'says why; it is not fixed by collecting again the same way, and a row that can be read another way says how\.</div>'
+            $out.Html | Should -Match '<p>1 step could not be read\. The row says why\. It is not fixed by collecting again the same way: it waits for a licence'
+            $out.Markdown | Should -Match '1 step could not be read\. It is not fixed by collecting again the same way: it waits for a licence'
+            $one['cause'] = 'permission'
+            (& $render).Html | Should -Match 'says why, what to grant, and how to collect just that step again\.</div>'
+        }
+        finally { $rh.failures = $saved.failures; $rh.notAttemptedAfterFailure = $saved.after }
+    }
+
     It 'shows them in Run Health as not attempted because of that, never as read, and the Azure checks have no answer' {
         $rh = $script:NoListReport.Report.runHealth
         @($rh.failures | Where-Object { $_.collector -eq 'Azure' } | ForEach-Object { $_.step }) | Should -Contain 'Azure subscriptions'
@@ -315,7 +343,7 @@ Describe 'The Azure subscription list refused' {
         $html | Should -Match '9 steps were not attempted, because a step they read from failed\.'
         $html | Should -Match '<td>Azure</td><td>Defender for Cloud plans</td><td>Not attempted: the subscription list was not read\.</td>'
         $html | Should -Not -Match 'because the sign-in they depend on had ended'
-        Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.md')[0] | Should -Match 'Not attempted, because a step they read from failed: 9 steps\.'
+        Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.md')[0] | Should -Match '9 steps were not attempted, because a step they read from failed\. They are read when it is\.'
         $azure = @($script:NoListReport.Report.results | Where-Object { $_.domain -eq 'azure' })
         $azure.Count | Should -BeGreaterThan 0
         @($azure | Where-Object { $_.status -in 'pass', 'fail' }) | Should -BeNullOrEmpty

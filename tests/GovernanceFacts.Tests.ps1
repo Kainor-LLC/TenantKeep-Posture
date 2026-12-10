@@ -239,20 +239,3 @@ Describe 'Governance reasons say one or several, with the verb that agrees' {
         (& $script:Gov 'agree-gv1-two' @{ '06-users-summary' = (& $summary 2) }).notEvaluated['GV-001'] | Should -Match '^2 enabled members never signed in and'
     }
 }
-
-Describe 'Counts in the governance provider''s text' {
-    It 'writes no "(s)", "(es)" or "(ies)" in a string' {
-        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureGovernanceFact.ps1'
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
-        $strings = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
-        @($strings | Where-Object { $_.Extent.Text -match '[a-z]\((s|es|ies)\)' } | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -BeNullOrEmpty
-    }
-
-    It 'sets $count once, to the helper the text calls, so that nothing later in the provider replaces it' {
-        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureGovernanceFact.ps1'
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
-        $set = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'count' }, $true)
-        @($set | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -HaveCount 1
-        @($set)[0].Right.Extent.Text | Should -BeLike '{ param(*'
-    }
-}

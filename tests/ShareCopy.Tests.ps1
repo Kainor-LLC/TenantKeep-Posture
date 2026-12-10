@@ -193,6 +193,12 @@ Describe 'A copy made to share' {
             & $script:Say $_ | Should -BeExactly $_
         }
 
+        It 'keeps a count before "remains", the singular a sentence now writes, though a group is named 1' {
+            # Before 2026-12-09 the list knew "remain" and "accounts(s)", and a "1 remains." was taken for the group.
+            & $script:Say '1 remains.' -Also '1', '2' | Should -BeExactly '1 remains.'
+            & $script:Say '2 remain.' -Also '1', '2' | Should -BeExactly '2 remain.'
+        }
+
         It 'is hidden in its own field, and a count in another stays' {
             $at = Join-Path $script:Root 'digits-field'
             New-Item -ItemType Directory -Path $at | Out-Null

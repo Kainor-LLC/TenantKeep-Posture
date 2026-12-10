@@ -134,7 +134,7 @@ Describe 'Remove-PostureStaleGrant.ps1' {
         $out | Should -Match 'Removed from Windows Azure Service Management API, granted for one account \(object id user-1\): user_impersonation'
         $out | Should -Match 'Removed from Microsoft Graph, granted for the organisation: Group\.Read\.All, Organization\.Read\.All'
         $out | Should -Match 'Power BI Service: Tenant\.Read\.All'
-        $out | Should -Match "Clean: in tenant 11111111-1111-1111-1111-111111111111, TenantKeep holds no permission app\.json lists as retired \(7 permission\(s\) removed\)\."
+        $out | Should -Match "Clean: in tenant 11111111-1111-1111-1111-111111111111, TenantKeep holds no permission app\.json lists as retired \(7 permissions removed\)\."
         @((& $script:ReadState)['grants'] | ForEach-Object { $_['id'] }) | Should -Be @('g-graph', 'g-pbi', 'g-other')
     }
 
@@ -196,12 +196,12 @@ Describe 'Remove-PostureStaleGrant.ps1' {
         $asked | Should -BeGreaterThan 0 -Because "the script asks; it printed:`n$($lines -join "`n")"
         if (-not $IsWindows) { @($lines[0..$asked]) -join "`n" | Should -Match 'Are you sure you want to perform this action\?' }
         $before = @($lines[0..($asked - 1)]) -join "`n"
-        $before | Should -Match 'Microsoft Graph, granted for the organisation: remove Group\.Read\.All, Organization\.Read\.All; the grant keeps its other \d+ permission\(s\)'
+        $before | Should -Match 'Microsoft Graph, granted for the organisation: remove Group\.Read\.All, Organization\.Read\.All; the grant keeps its other \d+ permissions'
         $before | Should -Match 'Windows Azure Service Management API, granted for one account \(object id user-1\): remove user_impersonation; the grant is then empty and is deleted'
         $before | Should -Match 'PowerApps Service, granted for the organisation: remove User; the grant is then empty and is deleted'
         $before | Should -Match 'Every other permission stays'
         @($lines) -join "`n" | Should -Match 'Nothing was changed\.'
-        @($lines) -join "`n" | Should -Match 'Not clean yet: 7 retired permission\(s\) are still granted\. Run again and answer Yes to remove them\.'
+        @($lines) -join "`n" | Should -Match 'Not clean yet: 7 retired permissions are still granted\. Run again and answer Yes to remove them\.'
     }
 
     It 'changes nothing under -WhatIf, lists what it would change and says the tenant is not clean yet' {
@@ -209,7 +209,7 @@ Describe 'Remove-PostureStaleGrant.ps1' {
         @(& $script:Writes).Count | Should -Be 0
         @((& $script:ReadState)['grants']).Count | Should -Be 8
         $out | Should -Match 'Skype and Teams Tenant Admin API, granted for the organisation: remove user_impersonation; the grant is then empty and is deleted'
-        $out | Should -Match 'Not clean yet: 7 retired permission\(s\) are still granted\. Run again without -WhatIf to remove them\.'
+        $out | Should -Match 'Not clean yet: 7 retired permissions are still granted\. Run again without -WhatIf to remove them\.'
         $out | Should -Not -Match 'Clean: in tenant'
     }
 
@@ -235,8 +235,8 @@ Describe 'Remove-PostureStaleGrant.ps1' {
     It 'says when the registration itself still lists an API whose permissions were all retired, where the registration lives in this tenant' {
         & $script:Change { param($state) $state['registration'] = @(@{ id = 'obj-1'; requiredResourceAccess = @(@{ resourceAppId = '00000003-0000-0000-c000-000000000000' }, @{ resourceAppId = '797f4846-ba00-4fd7-ba43-dac1f8f63013' }, @{ resourceAppId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }) }) }
         $out = (& $script:Script -TenantId $script:Tid -AppJsonPath $script:AppJson -Confirm:$false -WarningVariable warnings -WarningAction SilentlyContinue 6>&1) -join "`n"
-        @($warnings | Where-Object { "$_" -match 'still lists 1 API\(s\) whose every permission app\.json retired \(797f4846-ba00-4fd7-ba43-dac1f8f63013\)\. Run deploy/setup/New-PostureClientApp\.ps1' }).Count | Should -Be 1 -Because 'an API no list names may be a newer release''s, so only a retired one is named'
-        $out | Should -Match 'The grants in this tenant are clean \(7 permission\(s\) removed\); the registration is not yet\.'
+        @($warnings | Where-Object { "$_" -match 'still lists 1 API whose every permission app\.json retired \(797f4846-ba00-4fd7-ba43-dac1f8f63013\)\. Run deploy/setup/New-PostureClientApp\.ps1' }).Count | Should -Be 1 -Because 'an API no list names may be a newer release''s, so only a retired one is named'
+        $out | Should -Match 'The grants in this tenant are clean \(7 permissions removed\); the registration is not yet\.'
         $out | Should -Not -Match 'Clean: in tenant'
     }
 

@@ -18,7 +18,7 @@ function ConvertTo-PostureCaHtml {
     $sb = [System.Text.StringBuilder]::new()
     $w = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
     $h = { param([object] $Text) [System.Net.WebUtility]::HtmlEncode([string]$Text) }
-    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
+    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture) + ' UTC' } else { 'unknown' } }
     $refList = {
         param($Refs)
         $items = @($Refs | ForEach-Object {
@@ -86,7 +86,7 @@ function ConvertTo-PostureCaHtml {
     }
     & $w '</div>'
     if (@($d.snapshot.errors).Count -gt 0) {
-        & $w "<div class=`"notice`"><strong>Snapshot errors.</strong> $(Format-PostureCount @($d.snapshot.errors).Count 'collection step' 'collection steps') failed; see errors.txt in the snapshot folder. Sections that depend on them may be incomplete.</div>"
+        & $w "<div class=`"notice`"><strong>Snapshot errors.</strong> $(Format-PostureCount @($d.snapshot.errors).Count 'collection step' 'collection steps') failed; see errors.txt in the snapshot folder. Sections that depend on $(if (@($d.snapshot.errors).Count -eq 1) { 'it' } else { 'them' }) may be incomplete.</div>"
     }
     & $w '</section>'
 
