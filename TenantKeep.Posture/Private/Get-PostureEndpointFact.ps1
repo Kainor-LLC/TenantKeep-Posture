@@ -13,7 +13,7 @@ function Get-PostureEndpointFact {
         catalog as documented; each is tagged (verify) in the code until a live run confirms it. Effective state from
         Defender (what devices actually do) is a later collector; the gap between the two is the finding the spec
         asks for. Feature update profiles are judged against -AsOf, the time of the evaluation. Thresholds read: maxAsrRulesAudit, minOfficeMacroApps, maxQualityUpdateDeadlineDays, minEffectivePct,
-        minMdeOnboardedPct, minCloudTimeoutSeconds, maxSignatureIntervalHours, minQuarantineDays. The def-* files from the Defender collector carry the effective state.
+        minMdeOnboardedPct, minCloudTimeoutSeconds, maxSignatureIntervalHours, minQuarantineDays, maxMtdHeartbeatDays. The def-* files from the Defender collector carry the effective state.
         Profile read: platforms, identityModel, byod, thirdParty.edr, and licenses (IntuneSuite) for EP-050 only when
         01-subscribed-skus, which says whether Endpoint Privilege Management is held, was read whole and lists no
         subscription.
@@ -36,7 +36,7 @@ function Get-PostureEndpointFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ maxAsrRulesAudit = 0; minOfficeMacroApps = 3; maxQualityUpdateDeadlineDays = 7; minEffectivePct = 95; minMdeOnboardedPct = 100; minCloudTimeoutSeconds = 30; maxSignatureIntervalHours = 4; minQuarantineDays = 30; minIdentityAlertsClassifiedPct = 80; minIdentityAlerts = 5 }
+    $t = @{ maxAsrRulesAudit = 0; minOfficeMacroApps = 3; maxQualityUpdateDeadlineDays = 7; minEffectivePct = 95; minMdeOnboardedPct = 100; minCloudTimeoutSeconds = 30; maxSignatureIntervalHours = 4; minQuarantineDays = 30; minIdentityAlertsClassifiedPct = 80; minIdentityAlerts = 5; maxMtdHeartbeatDays = 7 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -629,7 +629,7 @@ function Get-PostureEndpointFact {
     $platforms = @($OrgProfile['platforms'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
     # EP-018 is iOS and EP-046 is Android, each judged on its own policies and applied only where the profile names the
     # platform. A profile that names no platform says nothing about phones, which is no answer, never nothing to protect.
-    if ($platforms.Count -eq 0) { foreach ($id in 'EP-018', 'EP-039', 'EP-040', 'EP-046', 'EP-051', 'EP-058', 'EP-059', 'EP-060', 'EP-061', 'EP-062', 'EP-063', 'EP-064', 'EP-065') { $notEvaluated[$id] = 'The profile names no platforms, so whether phones are in use is not known. Set platforms in profile.json.' } }
+    if ($platforms.Count -eq 0) { foreach ($id in 'EP-018', 'EP-039', 'EP-040', 'EP-046', 'EP-051', 'EP-058', 'EP-059', 'EP-060', 'EP-061', 'EP-062', 'EP-063', 'EP-064', 'EP-065', 'EP-066') { $notEvaluated[$id] = 'The profile names no platforms, so whether phones are in use is not known. Set platforms in profile.json.' } }
     # Each half that is missing, per platform; one that is not known is not listed.
     $mobileGaps = {
         param($Protected, $Blocked, [string] $Platform, [string] $Broken)
@@ -670,7 +670,7 @@ function Get-PostureEndpointFact {
     # leaves its platform with no answer; a platform known to have none fails whatever another does not say.
     $access = & $load '09-intune-app-protection-access'; $conditions = & $load '09-intune-app-protection-device-conditions'
     if ($null -eq $access) { & $missing @('EP-039', 'EP-040') '09-intune-app-protection-access' }
-    if ($null -eq $conditions) { & $missing @('EP-051') '09-intune-app-protection-device-conditions' }
+    if ($null -eq $conditions) { & $missing @('EP-051', 'EP-066') '09-intune-app-protection-device-conditions' }
     # A test of one property: true, false, or null when the row does not have it. A null value is the test's to judge.
     $asks = { param($p, [string] $Name, [scriptblock] $Test) if (Test-PostureRowPresent @($p) $Name) { [bool](& $Test (Get-PostureValue $p $Name)) } else { $null } }
     $isTrue = { param($x) $x -eq $true }
@@ -682,29 +682,37 @@ function Get-PostureEndpointFact {
         # device that fails Google's integrity check for certified devices is blocked or wiped too: Microsoft's level 1,
         # the minimum it recommends (data protection framework, ms.date 2026-11-16). Microsoft's test asks less of Android:
         # basic integrity counts, and the rooted condition is not read.
+        # EP-066 (Maester MT.1251) is the Android attestation alone, a check of its own so that it applies only where
+        # the profile names Android: Maester fails a tenant with no Android policy that asks for basic integrity or
+        # certified devices and blocks or wipes on a failure, and EP-051 could pass such a tenant on iOS alone. It asks
+        # for certified devices, Microsoft's level 1, so it fails every policy Maester fails, and basic integrity too.
         $blocks = { param($x) [string]$x -in 'block', 'wipe' }
+        $certified = { param($x) [string]$x -eq 'basicIntegrityAndDeviceCertification' }
         $accessTests = [ordered]@{
             appProtectionTamperedDevice = @{ rows = $conditions; detail = 'no assigned app protection policy blocks or wipes on a jailbroken or rooted device'; test = {
                     param($p, $of)
                     $asked = @((& $asks $p 'IsAssigned' $isTrue), (& $asks $p 'DeviceComplianceRequired' $isTrue), (& $asks $p 'AppActionIfDeviceComplianceRequired' $blocks))
-                    if ($of -eq 'android') { $asked += @((& $asks $p 'RequiredAndroidSafetyNetDeviceAttestationType' { param($x) [string]$x -eq 'basicIntegrityAndDeviceCertification' }), (& $asks $p 'AppActionIfAndroidSafetyNetDeviceAttestationFailed' $blocks)) }
+                    if ($of -eq 'android') { $asked += @((& $asks $p 'RequiredAndroidSafetyNetDeviceAttestationType' $certified), (& $asks $p 'AppActionIfAndroidSafetyNetDeviceAttestationFailed' $blocks)) }
                     & $every $asked
                 }
             }
+            appProtectionPlayIntegrity  = @{ rows = $conditions; only = 'android'; detail = 'no assigned app protection policy asks Google''s Play Integrity check for certified devices and blocks or wipes on a failure'; test = { param($p) & $every @((& $asks $p 'IsAssigned' $isTrue), (& $asks $p 'RequiredAndroidSafetyNetDeviceAttestationType' $certified), (& $asks $p 'AppActionIfAndroidSafetyNetDeviceAttestationFailed' $blocks)) } }
             appProtectionSignInFailure = @{ rows = $access; detail = 'no assigned app protection policy blocks or wipes when the person can no longer sign in'; test = { param($p) & $every @((& $asks $p 'IsAssigned' $isTrue), (& $asks $p 'AppActionIfUnableToAuthenticateUser' { param($x) [string]$x -in 'block', 'wipe' })) } }
             appProtectionRecheck       = @{ rows = $access; detail = 'no assigned app protection policy checks access again within 30 minutes behind a PIN or work credentials'; test = { param($p) & $every @((& $asks $p 'IsAssigned' $isTrue), (& $asks $p 'PeriodOnlineBeforeAccessCheck' $within30), (& $gate $p)) } }
         }
         foreach ($name in @($accessTests.get_Keys())) {
             if ($null -eq $accessTests[$name].rows) { continue }
             $accessRows = @(& $rows $accessTests[$name].rows)
-            $lacking = [System.Collections.Generic.List[object]]::new(); $unsure = $false
-            foreach ($platform in @(@(@('ios', 'iOS'), @('android', 'Android')) | Where-Object { $platforms -contains $_[0] })) {
+            $lacking = [System.Collections.Generic.List[object]]::new(); $unsure = $false; $judged = 0
+            # A test of one platform (only) judges that one; the others judge each phone platform the profile names.
+            foreach ($platform in @(@(@('ios', 'iOS'), @('android', 'Android')) | Where-Object { $platforms -contains $_[0] -and (-not $accessTests[$name].ContainsKey('only') -or $accessTests[$name].only -eq $_[0]) })) {
+                $judged++
                 $answers = @(foreach ($p in $accessRows) { $of = [string](Get-PostureValue $p 'Platform'); if (-not $of -or $of -eq $platform[0]) { $a = & $accessTests[$name].test $p $platform[0]; if (-not $of -and $a -eq $true) { 'unsure' } elseif ($null -eq $a) { 'unsure' } elseif ($a) { 'yes' } else { 'no' } } })
                 if ($answers -contains 'yes') { continue }
                 if ($answers -contains 'unsure') { $unsure = $true; continue }
                 $lacking.Add([ordered]@{ name = $platform[1]; detail = [string]$accessTests[$name].detail })
             }
-            $facts[$name] = $(if ($lacking.Count -gt 0) { $false } elseif ($unsure -or $platforms.Count -eq 0) { $null } else { $true })
+            $facts[$name] = $(if ($lacking.Count -gt 0) { $false } elseif ($unsure -or $judged -eq 0) { $null } else { $true })
             $affected["$($name)Lacking"] = @($lacking)
         }
     }
@@ -797,23 +805,47 @@ function Get-PostureEndpointFact {
     # partner counts, Defender or another. PartnerState enabled is a connector in use (available is one set up and not
     # in use, unresponsive one that stopped: mobileThreatPartnerTenantState, Graph beta). Ios- and
     # AndroidMobileApplicationManagementEnabled say its data is used in app protection evaluations; IosEnabled and
-    # AndroidEnabled are for compliance and do not count here. A connector that does not say either could be the one,
-    # so it leaves the answer open unless another settles it, and no connector at all is a fail. The connector file is
-    # optional to both checks: without it a policy that falls short still fails, and one that holds has no answer.
+    # AndroidEnabled are for compliance and do not count here. A connector counts as connected only when Intune heard
+    # from it at most thresholds.maxMtdHeartbeatDays before the read (DaysSinceLastHeartbeat, which the collector
+    # counts at the read): one that has gone quiet sends no threat level, whatever its state still says. Intune lets a
+    # tenant set how many days without a heartbeat make a partner unresponsive (partnerUnresponsivenessThresholdInDays,
+    # Graph beta), and Microsoft documents no default for it (verify); 7 is DEV-012's bar for Defender's connector. A
+    # heartbeat dated in year 1 (0001-01-01, .NET's empty date) is no date: the connector was never heard from, or Graph
+    # did not say, and the count of days the collector wrote from it before this version is not read.
+    # A connector that does not say its state, its use or its days could be the one, so it leaves the answer open
+    # unless another settles it, and no connector at all is a fail. The connector file is optional to both checks:
+    # without it a policy that falls short still fails, and one that holds has no answer.
     $mtd = & $load '09-intune-mde-connector'
+    $heard = {
+        param($c)
+        if (-not (Test-PostureRowPresent @($c) 'DaysSinceLastHeartbeat')) { return $null }
+        $at = $null; try { $at = ConvertTo-PostureUtcDateTime (Get-PostureValue $c 'LastHeartbeatDateTime') } catch { $at = $null }
+        if ($null -ne $at -and $at.Year -le 1) { return $null }
+        $n = & $wholeNumber (Get-PostureValue $c 'DaysSinceLastHeartbeat'); if ($null -eq $n) { $null } else { $n -le [int]$t.maxMtdHeartbeatDays }
+    }
     foreach ($pair in @(@('Ios', 'iOS', 'IosMobileApplicationManagementEnabled'), @('Android', 'Android', 'AndroidMobileApplicationManagementEnabled'))) {
         $fact = "mtdConnector$($pair[0])"; $threatFact = "appProtectionThreat$($pair[0])"; $id = $(if ($pair[0] -eq 'Ios') { 'EP-061' } else { 'EP-065' })
+        $stale = [System.Collections.Generic.List[object]]::new()
         $seen = @(if ($null -ne $mtd) {
                 foreach ($c in @(& $rows $mtd)) {
-                    $both = & $every @((& $asks $c 'PartnerState' { param($x) [string]$x -eq 'enabled' }), (& $asks $c $pair[2] $isTrue))
-                    if ($null -eq $both) { 'unsure' } elseif ($both) { 'yes' } else { 'no' }
+                    $on = & $asks $c 'PartnerState' { param($x) [string]$x -eq 'enabled' }; $used = & $asks $c $pair[2] $isTrue
+                    $recent = & $heard $c
+                    $all = & $every @($on, $used, $recent)
+                    if ($on -eq $true -and $used -eq $true -and $recent -eq $false) {
+                        $cid = [string](Get-PostureValue $c 'Id')
+                        $stale.Add([ordered]@{ name = $(if ($cid -eq 'fc780465-2017-40d4-a0c5-307022471b92') { 'Microsoft Defender for Endpoint connector' } else { "Mobile threat defense connector $cid" }); detail = "enabled, last heard from $(Get-PostureValue $c 'DaysSinceLastHeartbeat') days before the read, more than the $($t.maxMtdHeartbeatDays) allowed" })
+                    }
+                    if ($null -eq $all) { 'unsure' } elseif ($all) { 'yes' } else { 'no' }
                 }
             })
         $facts[$fact] = $(if ($null -eq $mtd) { $null } elseif ($seen -contains 'yes') { $true } elseif ($seen -contains 'unsure') { $null } else { $false })
-        if ($facts[$fact] -eq $false) { $affected["$($threatFact)Lacking"] = @(@($affected["$($threatFact)Lacking"] | Where-Object { $_ }) + [ordered]@{ name = 'Mobile threat defense connector'; detail = "none connected whose data app protection uses on $($pair[1])" }) }
-        # Said only where the policy does not already fail the check, so a fail stands.
-        if ($null -eq $facts[$fact] -and $facts.Contains($threatFact) -and $facts[$threatFact] -ne $false -and -not $notEvaluated.ContainsKey($id)) {
-            $notEvaluated[$id] = $(if ($null -eq $mtd) { "09-intune-mde-connector.json was not collected, so whether a mobile threat defense connector feeds app protection on $($pair[1]) is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { "09-intune-mde-connector.json does not say, of a connector, whether it is in use or whether app protection on $($pair[1]) uses its data (runs before this version did not read it). Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })
+        if ($facts[$fact] -eq $false) {
+            $named = $(if ($stale.Count -gt 0) { @($stale) } else { @([ordered]@{ name = 'Mobile threat defense connector'; detail = "none connected whose data app protection uses on $($pair[1])" }) })
+            $affected["$($threatFact)Lacking"] = @(@($affected["$($threatFact)Lacking"] | Where-Object { $_ }) + $named)
+        }
+        # Said only where the policy holds the bar, so a fail stands and a policy with no answer keeps its own reason.
+        if ($null -eq $facts[$fact] -and $facts.Contains($threatFact) -and $facts[$threatFact] -eq $true -and -not $notEvaluated.ContainsKey($id)) {
+            $notEvaluated[$id] = $(if ($null -eq $mtd) { "09-intune-mde-connector.json was not collected, so whether a mobile threat defense connector feeds app protection on $($pair[1]) is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { "09-intune-mde-connector.json does not say, of a connector, whether it is in use, whether app protection on $($pair[1]) uses its data, or how many days before the read Intune last heard from it (runs before this version did not read the use, and runs before 0.4.1 did not count the days). Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })
         }
     }
 

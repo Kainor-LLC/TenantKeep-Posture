@@ -2906,7 +2906,9 @@
       "coveredBy": [
         "mdm:*"
       ],
-      "thresholds": {},
+      "thresholds": {
+        "maxMtdHeartbeatDays": 7
+      },
       "evidence": [
         "09-intune-app-protection-threat.json",
         "09-intune-mde-connector.json"
@@ -2917,7 +2919,7 @@
       "pass": "facts.appProtectionThreatIos && facts.mtdConnectorIos",
       "affected": "facts.appProtectionThreatIosLacking",
       "remediation": [
-        "Connect a mobile threat defense service to Intune, such as Microsoft Defender for Endpoint, under Tenant administration, Connectors and tokens, Mobile Threat Defense, and under App protection policy evaluation turn on its use for iOS.",
+        "Connect a mobile threat defense service to Intune, such as Microsoft Defender for Endpoint, under Tenant administration, Connectors and tokens, Mobile Threat Defense, and under App protection policy evaluation turn on its use for iOS. If Intune has not heard from the connector for longer than the check allows (7 days by default), check the partner's console and its link to Intune.",
         "In Intune, Apps, App protection policies, open the iOS policy that people are assigned.",
         "Under Conditional launch, Device conditions, add Max allowed device threat level with the value Low or Secured and the action Block access, or Wipe data."
       ],
@@ -2929,7 +2931,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/mtd-app-protection-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
-      "narrative": "A mobile threat defense service, such as Microsoft Defender for Endpoint on the phone, tells Intune when a phone carries malware, a malicious profile or a network attack. The app protection policy decides what that means for work data. One assigned policy for iOS needs to allow a threat level of Low at most, or Secured, and block access or wipe the data above it; Medium lets a phone with a known threat go on reading the data. The setting acts on nothing without a service to report the level, so the check also needs a mobile threat defense connector in Intune that is in use and whose data app protection uses on iOS. A connector used only for compliance does not count. Where the connectors were not read, or do not say this, a policy that holds the bar has no answer; one that falls short still fails.",
+      "narrative": "A mobile threat defense service, such as Microsoft Defender for Endpoint on the phone, tells Intune when a phone carries malware, a malicious profile or a network attack. The app protection policy decides what that means for work data. One assigned policy for iOS needs to allow a threat level of Low at most, or Secured, and block access or wipe the data above it; Medium lets a phone with a known threat go on reading the data. The setting acts on nothing without a service to report the level, so the check also needs a mobile threat defense connector in Intune that is in use, that Intune heard from recently enough (within thresholds.maxMtdHeartbeatDays days of the read, 7 by default), and whose data app protection uses on iOS. A connector used only for compliance does not count, and neither does one that has gone quiet, whatever state it still shows. Where the connectors were not read, or do not say this, a policy that holds the bar has no answer; one that falls short still fails.",
       "frameworks": {
         "iso27001": "A.8.1",
         "cmmc": "AC.L2-3.1.18",
@@ -3109,7 +3111,9 @@
       "coveredBy": [
         "mdm:*"
       ],
-      "thresholds": {},
+      "thresholds": {
+        "maxMtdHeartbeatDays": 7
+      },
       "evidence": [
         "09-intune-app-protection-threat.json",
         "09-intune-mde-connector.json"
@@ -3120,7 +3124,7 @@
       "pass": "facts.appProtectionThreatAndroid && facts.mtdConnectorAndroid",
       "affected": "facts.appProtectionThreatAndroidLacking",
       "remediation": [
-        "Connect a mobile threat defense service to Intune, such as Microsoft Defender for Endpoint, under Tenant administration, Connectors and tokens, Mobile Threat Defense, and under App protection policy evaluation turn on its use for Android.",
+        "Connect a mobile threat defense service to Intune, such as Microsoft Defender for Endpoint, under Tenant administration, Connectors and tokens, Mobile Threat Defense, and under App protection policy evaluation turn on its use for Android. If Intune has not heard from the connector for longer than the check allows (7 days by default), check the partner's console and its link to Intune.",
         "In Intune, Apps, App protection policies, open the Android policy that people are assigned.",
         "Under Conditional launch, Device conditions, add Max allowed device threat level with the value Low or Secured and the action Block access, or Wipe data."
       ],
@@ -3132,7 +3136,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/mtd-app-protection-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
-      "narrative": "A mobile threat defense service, such as Microsoft Defender for Endpoint on the phone, tells Intune when a phone carries malware, a malicious profile or a network attack. The app protection policy decides what that means for work data. One assigned policy for Android needs to allow a threat level of Low at most, or Secured, and block access or wipe the data above it; Medium lets a phone with a known threat go on reading the data. The setting acts on nothing without a service to report the level, so the check also needs a mobile threat defense connector in Intune that is in use and whose data app protection uses on Android. A connector used only for compliance does not count. Where the connectors were not read, or do not say this, a policy that holds the bar has no answer; one that falls short still fails.",
+      "narrative": "A mobile threat defense service, such as Microsoft Defender for Endpoint on the phone, tells Intune when a phone carries malware, a malicious profile or a network attack. The app protection policy decides what that means for work data. One assigned policy for Android needs to allow a threat level of Low at most, or Secured, and block access or wipe the data above it; Medium lets a phone with a known threat go on reading the data. The setting acts on nothing without a service to report the level, so the check also needs a mobile threat defense connector in Intune that is in use, that Intune heard from recently enough (within thresholds.maxMtdHeartbeatDays days of the read, 7 by default), and whose data app protection uses on Android. A connector used only for compliance does not count, and neither does one that has gone quiet, whatever state it still shows. Where the connectors were not read, or do not say this, a policy that holds the bar has no answer; one that falls short still fails.",
       "frameworks": {
         "iso27001": "A.8.1",
         "cmmc": "AC.L2-3.1.18",
@@ -3145,6 +3149,54 @@
         ]
       },
       "noAttack": "What it stops happens on the phone itself, to the work data inside a managed app. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
+    },
+    {
+      "id": "EP-066",
+      "domain": "endpoint",
+      "title": "Android work apps refuse devices that fail Google's Play Integrity check",
+      "severityDefault": "High",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-device-conditions.json"
+      ],
+      "pass": "facts.appProtectionPlayIntegrity",
+      "affected": "facts.appProtectionPlayIntegrityLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the Android policy that people are assigned.",
+        "Under Conditional launch, Device conditions, add Play integrity verdict with the value Check basic integrity and device integrity, and the action Block access, or Wipe data."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People on an Android phone Google has not certified, or one whose system was modified, lose access to the work apps."
+      },
+      "learn": "https://learn.microsoft.com/intune/app-management/protection/data-protection-framework",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "Google's Play Integrity check tells the work app whether the phone runs an unmodified system that Google has certified. A rooted phone, an emulator or a build Google never tested can fail it, and on such a phone another app can read what a work app holds. One assigned app protection policy for Android needs to ask for basic integrity and device integrity, Microsoft's level 1, and block access or wipe the data when the phone fails. Basic integrity alone lets an uncertified build through. EP-051 asks the same of the policy together with the rooted device condition, for each phone platform; this check holds Android to it wherever the profile names Android.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1251"
+        ]
+      },
+      "noAttack": "What it stops happens on the phone itself, where the wall between apps is gone. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
     }
   ]
 }

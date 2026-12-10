@@ -34,17 +34,21 @@ BeforeAll {
     }
     # The same policy as 09-intune-app-protection-threat.json has it.
     $script:Threat = { param([string] $Platform, [hashtable] $Set = @{}) & $script:With ([ordered]@{ Id = "$Platform-1"; DisplayName = "$Platform apps"; Platform = $Platform; IsAssigned = $true; MaximumAllowedDeviceThreatLevel = 'low'; MobileThreatDefenseRemediationAction = 'block' }) $Set }
-    # A mobile threat defense connector as 09-intune-mde-connector.json has it: Defender's, in use, its data used by app
-    # protection on both platforms.
-    $script:Connector = { param([hashtable] $Set = @{}) & $script:With ([ordered]@{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; IosEnabled = $false; AndroidEnabled = $false; IosMobileApplicationManagementEnabled = $true; AndroidMobileApplicationManagementEnabled = $true }) $Set }
-    # The three files (null leaves one out; the connector file holds one connector in use unless given), judged in the
-    # endpoint domain with the platforms given.
+    # A mobile threat defense connector as 09-intune-mde-connector.json has it: Defender's, in use, heard from on the day
+    # of the read, its data used by app protection on both platforms.
+    $script:Connector = { param([hashtable] $Set = @{}) & $script:With ([ordered]@{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; LastHeartbeatDateTime = '2026-12-08T02:00:00Z'; DaysSinceLastHeartbeat = 0; IosEnabled = $false; AndroidEnabled = $false; IosMobileApplicationManagementEnabled = $true; AndroidMobileApplicationManagementEnabled = $true }) $Set }
+    # The device conditions as 09-intune-app-protection-device-conditions.json has them: an Android policy that asks
+    # Google's Play Integrity check for certified devices and blocks on a failure, and blocks rooted devices.
+    $script:Conditions = { param([hashtable] $Set = @{}, [string] $Platform = 'android') & $script:With ([ordered]@{ Id = "$Platform-1"; DisplayName = "$Platform apps"; Platform = $Platform; IsAssigned = $true; DeviceComplianceRequired = $true; AppActionIfDeviceComplianceRequired = 'block'; RequiredAndroidSafetyNetDeviceAttestationType = 'basicIntegrityAndDeviceCertification'; AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'block' }) $Set }
+    # The three files (null leaves one out; the connector file holds one connector in use unless given), and the device
+    # conditions when given, judged in the endpoint domain with the platforms given.
     $script:Judge = {
-        param($Settings, $Threat, [string[]] $Platforms = @('iOS', 'android'), $Connectors = 'one')
+        param($Settings, $Threat, [string[]] $Platforms = @('iOS', 'android'), $Connectors = 'one', $Conditions = $null)
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n')); New-Item -ItemType Directory -Path $dir | Out-Null
         ConvertTo-Json -InputObject @() | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
         if ($null -ne $Settings) { ConvertTo-Json -InputObject @($Settings) -Depth 5 | Set-Content (Join-Path $dir '09-intune-app-protection-settings.json') }
         if ($null -ne $Threat) { ConvertTo-Json -InputObject @($Threat) -Depth 5 | Set-Content (Join-Path $dir '09-intune-app-protection-threat.json') }
+        if ($null -ne $Conditions) { ConvertTo-Json -InputObject @($Conditions) -Depth 5 | Set-Content (Join-Path $dir '09-intune-app-protection-device-conditions.json') }
         if ("$Connectors" -eq 'one') { $Connectors = @(, (& $script:Connector)) }
         if ($null -ne $Connectors) { ConvertTo-Json -InputObject @($Connectors) -Depth 5 | Set-Content (Join-Path $dir '09-intune-mde-connector.json') }
         @{ version = 1; licenses = @('Intune'); platforms = $Platforms } | ConvertTo-Json | Set-Content (Join-Path $dir 'profile.json')
@@ -170,6 +174,60 @@ Describe 'The settings of the app protection policies (EP-058 to EP-065, Maester
         if ($Want -eq 'notEvaluated') { $r.reason | Should -Match '09-intune-mde-connector' }
     }
 
+    It 'threat level on <Platform> is <Want> with a connector last heard from <What>, the policy holding the bar' -ForEach @(
+        foreach ($platform in 'ios', 'android') {
+            # Seven days is the most (thresholds.maxMtdHeartbeatDays); a connector Intune has not heard from for longer
+            # sends no threat level, whatever its state says.
+            @{ Platform = $platform; Want = 'pass'; What = 'the day of the read'; Set = @{} }
+            @{ Platform = $platform; Want = 'pass'; What = '7 days before the read'; Set = @{ DaysSinceLastHeartbeat = 7 } }
+            @{ Platform = $platform; Want = 'fail'; What = '8 days before the read'; Set = @{ DaysSinceLastHeartbeat = 8 } }
+            @{ Platform = $platform; Want = 'fail'; What = '60 days before the read'; Set = @{ DaysSinceLastHeartbeat = 60; LastHeartbeatDateTime = '2026-10-09T02:00:00Z' } }
+            # No count of days: never heard from, or a run that did not count them. Neither is a pass.
+            @{ Platform = $platform; Want = 'notEvaluated'; What = 'never (no date and no count)'; Set = @{ DaysSinceLastHeartbeat = $null; LastHeartbeatDateTime = $null } }
+            @{ Platform = $platform; Want = 'notEvaluated'; What = 'at a time the file does not say'; Set = @{ DaysSinceLastHeartbeat = 'gone'; LastHeartbeatDateTime = 'gone' } }
+            @{ Platform = $platform; Want = 'notEvaluated'; What = 'at a date with no count of days (a run before 0.4.1)'; Set = @{ DaysSinceLastHeartbeat = 'gone' } }
+            # Year 1 is .NET's empty date, not a heartbeat: the count a collector worked out from it is not read.
+            @{ Platform = $platform; Want = 'notEvaluated'; What = 'in year 1, with the count worked out from it'; Set = @{ DaysSinceLastHeartbeat = 739958; LastHeartbeatDateTime = '0001-01-01T00:00:00Z' } }
+        }
+    ) {
+        $id = $script:Ids[$Platform]['threat']
+        $r = (& $script:Judge @() @(, (& $script:Threat $Platform)) @($(if ($Platform -eq 'ios') { 'iOS' } else { 'android' })) @(, (& $script:Connector $Set)))[$id]
+        $r.status | Should -Be $Want -Because "$id ($($r.reason))"
+        if ($Want -eq 'notEvaluated') { $r.reason | Should -Match '09-intune-mde-connector' }
+    }
+
+    It 'names the stale connector and its age, and lets a connector heard from lately settle it' {
+        $stale = & $script:Connector @{ DaysSinceLastHeartbeat = 60; LastHeartbeatDateTime = '2026-10-09T02:00:00Z' }
+        foreach ($platform in 'ios', 'android') {
+            $id = $script:Ids[$platform]['threat']; $named = @($(if ($platform -eq 'ios') { 'iOS' } else { 'android' }))
+            $r = (& $script:Judge @() @(, (& $script:Threat $platform)) $named @(, $stale))[$id]
+            $r.status | Should -Be 'fail'
+            @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Microsoft Defender for Endpoint connector: enabled, last heard from 60 days before the read, more than the 7 allowed') -Because $id
+            # Another partner's connector heard from today beside it.
+            (& $script:Judge @() @(, (& $script:Threat $platform)) $named @($stale, (& $script:Connector @{ Id = 'partner-2' })))[$id].status | Should -Be 'pass' -Because $id
+            # One with no count of days beside the stale one: no answer, never a fail on the stale one alone.
+            (& $script:Judge @() @(, (& $script:Threat $platform)) $named @($stale, (& $script:Connector @{ Id = 'partner-2'; DaysSinceLastHeartbeat = 'gone' })))[$id].status | Should -Be 'notEvaluated' -Because $id
+            # Another partner's stale connector is named by its id.
+            $other = (& $script:Judge @() @(, (& $script:Threat $platform)) $named @(, (& $script:Connector @{ Id = 'partner-2'; DaysSinceLastHeartbeat = 9 })))[$id]
+            @($other.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Mobile threat defense connector partner-2: enabled, last heard from 9 days before the read, more than the 7 allowed') -Because $id
+        }
+    }
+
+    It 'gives the reason of the policy, not of the connectors, where the policy has no answer and the connectors were not read' {
+        # R2-1 of the M98 review: the connector file's reason stood in for a policy that does not say its level.
+        foreach ($platform in 'ios', 'android') {
+            $id = $script:Ids[$platform]['threat']; $named = @($(if ($platform -eq 'ios') { 'iOS' } else { 'android' }))
+            $r = (& $script:Judge @() @(, (& $script:Threat $platform @{ MaximumAllowedDeviceThreatLevel = 'gone' })) $named $null)[$id]
+            $r.status | Should -Be 'notEvaluated' -Because $id
+            # The engine's reason names the policy's fact, and adds that the optional connector file was not collected.
+            $r.reason | Should -Match "^Data missing: facts\.appProtectionThreat$(if ($platform -eq 'ios') { 'Ios' } else { 'Android' }) has no value" -Because "the reason names the fact that has no answer ($($r.reason))"
+            $r.reason | Should -Not -Match 'feeds app protection' -Because "$id has no answer for its policy first ($($r.reason))"
+            # The policy holds the bar: then it is the connectors that leave the answer open, and the reason says so.
+            $held = (& $script:Judge @() @(, (& $script:Threat $platform)) $named $null)[$id]
+            $held.reason | Should -Match 'feeds app protection' -Because $id
+        }
+    }
+
     It 'keeps the fail of a policy below the bar where the connectors were not read or do not say' {
         foreach ($platform in 'ios', 'android') {
             $id = $script:Ids[$platform]['threat']; $named = @($(if ($platform -eq 'ios') { 'iOS' } else { 'android' }))
@@ -219,6 +277,52 @@ Describe 'The settings of the app protection policies (EP-058 to EP-065, Maester
     }
 }
 
+Describe 'Android work apps ask Google''s Play Integrity check for certified devices (EP-066, Maester MT.1251)' {
+    # Maester fails a tenant with no assigned Android policy that asks for basic integrity or certified devices and
+    # blocks or wipes on a failure. EP-066 asks for certified devices, Microsoft's level 1 (data protection framework),
+    # so it fails every policy Maester fails and a basic integrity one besides. It is a check of its own, apart from
+    # EP-051, so that a profile without Android makes it not applicable rather than letting EP-051 pass on iOS alone.
+    BeforeAll { $script:Integrity = { param([object[]] $Conditions, [string[]] $Platforms = @('android')) (& $script:Judge @() @() $Platforms 'one' $Conditions)['EP-066'] } }
+
+    It 'is <Want> with <What>' -ForEach @(
+        @{ Want = 'pass'; What = 'certified devices and a block'; Set = @{} }
+        @{ Want = 'pass'; What = 'certified devices and a wipe'; Set = @{ AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'wipe' } }
+        @{ Want = 'pass'; What = 'certified devices, the rooted condition off (EP-051 judges that)'; Set = @{ DeviceComplianceRequired = $false } }
+        @{ Want = 'fail'; What = 'no attestation'; Set = @{ RequiredAndroidSafetyNetDeviceAttestationType = 'none' } }
+        # Maester passes basic integrity; Microsoft's level 1 asks for certified devices.
+        @{ Want = 'fail'; What = 'basic integrity alone'; Set = @{ RequiredAndroidSafetyNetDeviceAttestationType = 'basicIntegrity' } }
+        @{ Want = 'fail'; What = 'attestation not configured (null)'; Set = @{ RequiredAndroidSafetyNetDeviceAttestationType = $null } }
+        @{ Want = 'fail'; What = 'a warning on a failure'; Set = @{ AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'warn' } }
+        @{ Want = 'fail'; What = 'the policy assigned to nobody'; Set = @{ IsAssigned = $false } }
+        @{ Want = 'notEvaluated'; What = 'a policy that does not say its attestation'; Set = @{ RequiredAndroidSafetyNetDeviceAttestationType = 'gone' } }
+        @{ Want = 'notEvaluated'; What = 'a policy that does not say what a failure does'; Set = @{ AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'gone' } }
+        @{ Want = 'notEvaluated'; What = 'a policy that does not say whether it is assigned'; Set = @{ IsAssigned = 'gone' } }
+        @{ Want = 'notEvaluated'; What = 'a policy that does not say its platform'; Set = @{ Platform = 'gone' } }
+    ) {
+        $r = & $script:Integrity @(, (& $script:Conditions $Set))
+        $r.status | Should -Be $Want -Because $r.reason
+        if ($Want -eq 'fail') { @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Android: no assigned app protection policy asks Google''s Play Integrity check for certified devices and blocks or wipes on a failure') }
+    }
+
+    It 'fails a tenant with Android and no Android policy, and does not apply where the profile does not name Android' {
+        $iosOnly = @(, (& $script:Conditions @{ RequiredAndroidSafetyNetDeviceAttestationType = 'gone'; AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'gone' } 'ios'))
+        (& $script:Integrity $iosOnly @('iOS', 'android')).status | Should -Be 'fail' -Because 'an iOS policy does nothing for Android'
+        (& $script:Integrity @() @('android')).status | Should -Be 'fail' -Because 'no app protection policy at all'
+        # The tenant the planned note described: a profile that names iOS alone, and an Android policy without the check.
+        $judged = & $script:Judge @() @() @('iOS') 'one' @((& $script:Conditions @{} 'ios'), (& $script:Conditions @{ RequiredAndroidSafetyNetDeviceAttestationType = 'none' }))
+        $judged['EP-066'].status | Should -Be 'notApplicable'
+        $judged['EP-051'].status | Should -Be 'pass' -Because 'EP-051 judges the platforms the profile names'
+        $unnamed = & $script:Integrity @(, (& $script:Conditions)) @()
+        $unnamed.status | Should -Be 'notEvaluated' -Because 'a profile that names no platform says nothing about phones'
+        $unnamed.reason | Should -Match 'The profile names no platforms' -Because "collecting again would not help ($($unnamed.reason))"
+    }
+
+    It 'has no answer, naming the file, where the device conditions were not collected' {
+        $r = (& $script:Judge @() @() @('android') 'one' $null)['EP-066']
+        $r.status | Should -Be 'notEvaluated'; $r.reason | Should -Match '09-intune-app-protection-device-conditions'
+    }
+}
+
 Describe 'The reads the eight checks rest on' {
     BeforeAll {
         Mock -ModuleName TenantKeep.Posture Get-MgContext {
@@ -236,7 +340,8 @@ Describe 'The reads the eight checks rest on' {
             param([string] $Uri, $Body)
             $path = [uri]::UnescapeDataString(([uri]$Uri).PathAndQuery) -replace '^/(v1\.0|beta)/', ''
             # Defender's connector, in use, its data used by app protection on iOS and not on Android.
-            if ($path -match '^deviceManagement/mobileThreatDefenseConnectors') { return @{ value = @(@{ id = 'fc780465-2017-40d4-a0c5-307022471b92'; partnerState = 'enabled'; lastHeartbeatDateTime = [datetime]::UtcNow.ToString('yyyy-MM-ddT00:00:00Z'); iosEnabled = $false; androidEnabled = $true; iosMobileApplicationManagementEnabled = $true; androidMobileApplicationManagementEnabled = $false }) } }
+            # TKP_TEST_MTD=never: the connector's heartbeat is the empty date, year 1.
+            if ($path -match '^deviceManagement/mobileThreatDefenseConnectors') { return @{ value = @(@{ id = 'fc780465-2017-40d4-a0c5-307022471b92'; partnerState = 'enabled'; lastHeartbeatDateTime = $(if ($env:TKP_TEST_MTD -eq 'never') { '0001-01-01T00:00:00Z' } else { [datetime]::UtcNow.ToString('yyyy-MM-ddT00:00:00Z') }); iosEnabled = $false; androidEnabled = $true; iosMobileApplicationManagementEnabled = $true; androidMobileApplicationManagementEnabled = $false }) } }
             if ($path -match '^deviceAppManagement/(ios|android)ManagedAppProtections\?\$select=(.*)$') {
                 $platform = $Matches[1]; $asked = $Matches[2] -split ','
                 if ($asked -contains 'minimumPinLength' -and $env:TKP_TEST_MAM -eq 'refused') { throw 'Response status code does not indicate success: BadRequest (Bad Request). {"error":{"code":"BadRequest","message":"no such property"}}' }
@@ -267,7 +372,7 @@ Describe 'The reads the eight checks rest on' {
         @{ version = 1; identityModel = 'cloud-only'; platforms = @('iOS', 'android'); licenses = @('Intune', 'P1') } | ConvertTo-Json | Set-Content -LiteralPath $script:Profile
     }
 
-    AfterAll { Remove-Item Env:TKP_TEST_MAM -ErrorAction SilentlyContinue }
+    AfterAll { Remove-Item Env:TKP_TEST_MAM, Env:TKP_TEST_MTD -ErrorAction SilentlyContinue }
 
     It 'reads the PIN, data protection and conditional launch settings of each platform on beta, asking each only for its own' {
         $asked = @($script:GraphAsked | ForEach-Object { [uri]::UnescapeDataString($_) } | Where-Object { $_ -match 'ManagedAppProtections\?\$select=.*minimumPinLength' })
@@ -295,6 +400,20 @@ Describe 'The reads the eight checks rest on' {
         # And of each connector, whether app protection uses its data, apart from compliance.
         $connector = @(& $script:RowsOf $script:Run '09-intune-mde-connector')[0]
         "$($connector['IosMobileApplicationManagementEnabled']) $($connector['AndroidMobileApplicationManagementEnabled']) $($connector['IosEnabled']) $($connector['AndroidEnabled'])" | Should -Be 'True False False True'
+    }
+
+    It 'counts the days since the heartbeat, and writes no count for a heartbeat in year 1' {
+        $connector = @(& $script:RowsOf $script:Run '09-intune-mde-connector')[0]
+        $connector['DaysSinceLastHeartbeat'] | Should -Be 0
+        $env:TKP_TEST_MTD = 'never'
+        try { $r = & $script:Collect 'never-heard' }
+        finally { Remove-Item Env:TKP_TEST_MTD -ErrorAction SilentlyContinue }
+        $never = @(& $script:RowsOf $r '09-intune-mde-connector')[0]
+        $never.Contains('DaysSinceLastHeartbeat') | Should -BeTrue
+        $never['DaysSinceLastHeartbeat'] | Should -BeNullOrEmpty -Because 'year 1 is no heartbeat, not 739,958 days ago'
+        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $r.Folder -Domain endpoint -ProfilePath $script:Profile -OutputPath (Join-Path $r.Folder 'out') -PassThru).results) { $by[[string]$x.id] = $x }
+        $by['EP-061'].status | Should -Be 'notEvaluated' -Because $by['EP-061'].reason
+        $by['EP-061'].reason | Should -Match '09-intune-mde-connector'
     }
 
     It 'judges what it read: iOS holds every setting, and Android has no assigned policy' {

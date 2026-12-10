@@ -516,8 +516,8 @@ function Invoke-PostureIntuneCollection {
     } | Out-Null
     Invoke-PostureStep -Label 'App protection device conditions' -Folder $Folder -Script {
         # What an iOS or Android policy does on a jailbroken or rooted device, and what Android asks of Google's device
-        # attestation (EP-051). A read of its own, so that Intune refusing one of these properties takes only EP-051's
-        # answer with it. Not yet seen from a live tenant (verify that beta takes them all in $select).
+        # attestation (EP-051, EP-066). A read of its own, so that Intune refusing one of these properties takes only
+        # the answers of EP-051 and EP-066 with it. Not yet seen from a live tenant (verify that beta takes them all in $select).
         $flat = foreach ($platform in 'ios', 'android') {
             $attestation = $(if ($platform -eq 'android') { ',requiredAndroidSafetyNetDeviceAttestationType,appActionIfAndroidSafetyNetDeviceAttestationFailed' })
             foreach ($p in @(& $get "deviceAppManagement/$($platform)ManagedAppProtections?`$select=id,displayName,isAssigned,deviceComplianceRequired,appActionIfDeviceComplianceRequired$attestation" 'beta' | Where-Object { $_ })) {
@@ -567,11 +567,13 @@ function Invoke-PostureIntuneCollection {
 
     Invoke-PostureStep -Label 'MDE connector' -Folder $Folder -Script {
         # The Defender for Endpoint connector state lives on the mobileThreatDefenseConnectors collection as the Microsoft Defender partner. (verify) partner identification
-        # DaysSinceLastHeartbeat is worked out now, against the time of this read, as for the certificate connectors.
+        # DaysSinceLastHeartbeat is worked out now, against the time of this read, as for the certificate connectors. A
+        # date in year 1 (0001-01-01, an empty date) is no heartbeat, so no count is written for it (verify whether Graph
+        # sends one for a connector never heard from).
         # Ios- and AndroidMobileApplicationManagementEnabled say whether the partner's data is used by app protection
         # policies (EP-061, EP-065), where IosEnabled and AndroidEnabled are for compliance (Graph beta).
         $rows = & $get 'deviceManagement/mobileThreatDefenseConnectors' 'beta'
-        & $save @($rows | ForEach-Object { $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastHeartbeatDateTime'); [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); DaysSinceLastHeartbeat = $(if ($heard) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled'); IosMobileApplicationManagementEnabled = (& $given $_ 'iosMobileApplicationManagementEnabled'); AndroidMobileApplicationManagementEnabled = (& $given $_ 'androidMobileApplicationManagementEnabled') } }) '09-intune-mde-connector' $true
+        & $save @($rows | ForEach-Object { $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastHeartbeatDateTime'); [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); DaysSinceLastHeartbeat = $(if ($heard -and $heard.Year -gt 1) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled'); IosMobileApplicationManagementEnabled = (& $given $_ 'iosMobileApplicationManagementEnabled'); AndroidMobileApplicationManagementEnabled = (& $given $_ 'androidMobileApplicationManagementEnabled') } }) '09-intune-mde-connector' $true
     } | Out-Null
 
     # Who can do what in Intune itself, beside the Entra roles: role assignments with their scope, the scope tags,

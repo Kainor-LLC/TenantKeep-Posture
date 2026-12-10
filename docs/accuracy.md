@@ -38,14 +38,14 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 
 | Proof | Checks |
 |---|---|
-| Checks shipped | 581 |
-| Fails on a violation fixture | 273 |
-| Passes on the compliant base of a fixture | 273 |
-| No answer when a file it needs is missing: every file | 486 |
+| Checks shipped | 582 |
+| Fails on a violation fixture | 274 |
+| Passes on the compliant base of a fixture | 274 |
+| No answer when a file it needs is missing: every file | 487 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
-| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 440 |
-| Read in part: no answer | 471 |
+| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 441 |
+| Read in part: no answer | 472 |
 | Read in part: findings stand, never passes | 23 |
 
 ## Every check
@@ -262,7 +262,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | DEV-049 | iOS compliance asks for a strong passcode and a screen lock within five minutes | no | no | yes | yes | no answer |
 | DEV-050 | iOS compliance sets a minimum iOS version | Maester MT.1230 | yes | yes | yes | no answer |
 
-### Endpoint security (63)
+### Endpoint security (64)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -329,6 +329,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-063 | Android work apps keep organization data in managed apps, encrypted and out of screenshots | Maester MT.1245, Maester MT.1246, Maester MT.1250 | yes | yes | yes | no answer |
 | EP-064 | Android work apps set minimum versions and limit offline access | Maester MT.1247, Maester MT.1248 | yes | yes | yes | no answer |
 | EP-065 | Android work apps act on the device threat level | Maester MT.1249 | yes | yes | yes | no answer |
+| EP-066 | Android work apps refuse devices that fail Google's Play Integrity check | Maester MT.1251 | yes | yes | yes | no answer |
 
 ### Email security (51)
 

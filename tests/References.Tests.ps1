@@ -75,7 +75,7 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '3.0.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 653 -Because 'every family of Maester 3.0.0 except its CIS, CISA, ASD and DISA tests: the 617 of 2.3.0 and the 36 that 3.0.0 adds'
-            $maester.counts.covered | Should -Be 240 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 241 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
@@ -111,9 +111,11 @@ Describe 'Public references the catalog is measured against' {
             # Five candidates with a check of their own since 2026-12-07.
             foreach ($pair in @('MT.1226', 'ID-088'), @('MT.1227', 'AZ-060'), @('MT.1230', 'DEV-050'), @('MT.1252', 'EM-050'), @('MT.1265', 'GV-023')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
             # The app protection settings of MT.1238 to MT.1250, a check for each section of the policy on each platform.
-            foreach ($pair in @('MT.1238', 'EP-058'), @('MT.1239', 'EP-059'), @('MT.1240', 'EP-059'), @('MT.1241', 'EP-060'), @('MT.1242', 'EP-060'), @('MT.1243', 'EP-061'), @('MT.1244', 'EP-062'), @('MT.1245', 'EP-063'), @('MT.1246', 'EP-063'), @('MT.1247', 'EP-064'), @('MT.1248', 'EP-064'), @('MT.1249', 'EP-065'), @('MT.1250', 'EP-063')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
+            # MT.1251, Play Integrity on Android, has a check of its own (EP-066) that applies only where the profile names
+            # Android: EP-051 judges every phone platform in the profile together, so it could pass where Android is not named.
+            foreach ($pair in @('MT.1238', 'EP-058'), @('MT.1239', 'EP-059'), @('MT.1240', 'EP-059'), @('MT.1241', 'EP-060'), @('MT.1242', 'EP-060'), @('MT.1243', 'EP-061'), @('MT.1244', 'EP-062'), @('MT.1245', 'EP-063'), @('MT.1246', 'EP-063'), @('MT.1247', 'EP-064'), @('MT.1248', 'EP-064'), @('MT.1249', 'EP-065'), @('MT.1250', 'EP-063'), @('MT.1251', 'EP-066')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
             # Near a check that holds a different bar: planned, and the note names the check.
-            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1229', 'DEV-049'), @('MT.1231', 'DEV-015'), @('MT.1251', 'EP-051'), @('MT.1260', 'ID-015')) {
+            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1229', 'DEV-049'), @('MT.1231', 'DEV-015'), @('MT.1260', 'ID-015')) {
                 $item[$pair[0]].checks.Count | Should -Be 0 -Because "$($pair[1]) does not fail every tenant $($pair[0]) fails"
                 $item[$pair[0]].reason | Should -Be 'planned'
                 $item[$pair[0]].note | Should -Match $pair[1]
