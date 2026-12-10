@@ -221,7 +221,11 @@ function Invoke-PostureIntuneCollection {
     $catalog = @(Invoke-PostureStep -Label 'Intune settings catalog and endpoint security policies' -Folder $Folder -Script {
             # Settings catalog policies carry templateReference.templateFamily: endpointSecurityAntivirus, endpointSecurityDiskEncryption,
             # endpointSecurityFirewall, endpointSecurityEndpointDetectionAndResponse, endpointSecurityAttackSurfaceReductionRules, endpointSecurityAccountProtection (LAPS), none. (beta)
-            $rows = & $get 'deviceManagement/configurationPolicies?$expand=assignments&$top=999' 'beta'
+            # platforms is a list of flags whose newer members (androidEnterprise, aosp, visionOS, tvOS) Graph sends as
+            # unknownFutureValue unless this header asks for them, and the endpoint checks read a platform they do not
+            # know as no answer. Whether Graph honours it on this endpoint has not been seen on a live tenant (verify).
+            # The settings reads below ($batch) carry no platforms: each row takes its policy's from this list.
+            $rows = @(Invoke-PostureGraphRequest -Uri 'deviceManagement/configurationPolicies?$expand=assignments&$top=999' -ApiVersion 'beta' -Headers @{ Prefer = 'include-unknown-enum-members' })
             # Targets is whom the policy reaches, for EP-048 and EP-049: one assigned to an excluded group alone reaches nobody.
             & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; Name = (& $given $_ 'name'); Platforms = (& $given $_ 'platforms'); Technologies = (& $given $_ 'technologies'); TemplateFamily = (& $given $_ 'templateReference.templateFamily'); TemplateDisplayName = (& $given $_ 'templateReference.templateDisplayName'); SettingCount = (& $given $_ 'settingCount'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = (& $assignedCount $_); Targets = (& $targetsOf $_) } }) '09-intune-config-profiles-settings-catalog' $true
             $rows

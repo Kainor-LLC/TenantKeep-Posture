@@ -242,9 +242,35 @@ Describe 'The state of a prerequisite' {
         @($f.answers.profile | Where-Object { $_.id -eq 'azure' })[0].state | Should -Be $(if ($Want -eq 'held') { 'contradicted' } else { 'given' })
     }
 
-    It 'is to confirm for an Azure subscription and Sentinel nothing was read of' {
-        $f = & $script:FactsOf -Status @{ 'AZ-057' = 'fail' }
+    # The demo's profile says azure: none, which is also what New-PostureProfile writes before anyone is asked, so it is
+    # never taken as an answer: a subscription stays to confirm whatever the profile says.
+    It 'is to confirm for an Azure subscription and Sentinel nothing was read of, when the profile <Case>' -ForEach @(
+        @{ Case = 'does not say whether Azure is used'; Azure = $null }
+        @{ Case = 'says Azure is a platform only'; Azure = 'platform' }
+        @{ Case = 'says Azure holds workloads'; Azure = 'workloads' }
+        @{ Case = 'says Azure is not used, which is also its default'; Azure = 'none' }
+    ) {
+        $azure = $Azure
+        $f = & $script:FactsOf -Status @{ 'AZ-057' = 'fail' } -ProfileChange { param($p) if ($null -eq $azure) { $p.Remove('azure') } else { $p['azure'] = $azure } }
         (& $script:Need $f 'An Azure subscription').state | Should -Be 'unknown'
         (& $script:Need $f 'Microsoft Sentinel').state | Should -Be 'unknown'
+        (& $script:Need $f 'An Azure subscription').profileSaysNone | Should -Be ($azure -eq 'none')
+    }
+
+    It 'says the profile''s none may be its default, and does not call a subscription missing on it' {
+        $need = & $script:Need (& $script:FactsOf -Status @{ 'AZ-057' = 'fail' }) 'An Azure subscription'
+        $need.evidence | Should -Match '^The profile says Azure is not used, which is also what it holds before anyone is asked; az-01-subscriptions\.json was not read\.$'
+    }
+
+    It 'keeps Sentinel to confirm when the profile says none and workspaces are listed with no subscription list' {
+        $f = & $script:FactsOf { param($ev) ConvertTo-Json -InputObject @(@{ Workspace = 'w'; SubscriptionId = 's1'; WorkspaceId = 'x'; Connectors = '' }) | Set-Content -LiteralPath (Join-Path $ev 'az-15-sentinel.json') } -Status @{ 'AZ-057' = 'fail' }
+        $sentinel = & $script:Need $f 'Microsoft Sentinel'
+        $sentinel.state | Should -Be 'unknown'
+        $sentinel.evidence | Should -Match 'az-15-sentinel\.json: 1 listed'
+    }
+
+    It 'stays to confirm when the profile says Azure is not used and a subscription is listed that is not said to be enabled' {
+        $f = & $script:FactsOf { param($ev) ConvertTo-Json -InputObject @(@{ SubscriptionId = 's1'; Name = 'zq'; State = 'Disabled' }) | Set-Content -LiteralPath (Join-Path $ev 'az-01-subscriptions.json') } -Status @{ 'AZ-057' = 'fail' }
+        (& $script:Need $f 'An Azure subscription').state | Should -Be 'unknown' -Because 'a listed subscription is evidence the profile''s none may be out of date'
     }
 }

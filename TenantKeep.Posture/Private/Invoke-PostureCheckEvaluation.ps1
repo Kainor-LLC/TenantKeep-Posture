@@ -259,7 +259,8 @@ function Invoke-PostureCheckEvaluation {
             # which the reason carries too. The AI brief writes it whole, apart from the reason it cuts.
             notJudged = $null
             # Set on a no answer whose cause the provider or the engine names, so that the AI brief groups the checks
-            # by it without reading the reason: licencesUnknown, unknownReach, asrSettings, mtdConnector.
+            # by it without reading the reason: licencesUnknown, unknownReach, asrSettings, mtdConnector, caPolicyState,
+            # subscriptionState.
             cause = $null
         }
 

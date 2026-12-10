@@ -47,9 +47,10 @@ Describe 'Demo tenant' {
 
     It 'leaves unevaluated only what the demo leaves out on purpose' {
         # Azure and Active Directory are not part of it, Global Secure Access is unlicensed, the organisation holds no
-        # Workload Identities licence (CA-026, CA-027, ID-087), and a few Copilot gates wait on an attestation or a report
-        # nobody can collect.
-        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'ID-073', 'OP-007', 'CA-026', 'CA-027', 'ID-087', 'DEV-048'
+        # Workload Identities licence (CA-026, CA-027, ID-087), a few Copilot gates wait on an attestation or a report
+        # nobody can collect, and a settings catalog policy whose reach is not known leaves EP-009 with no answer (so the
+        # AI brief shows a cause, since 2026-12-09).
+        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'ID-073', 'OP-007', 'CA-026', 'CA-027', 'ID-087', 'DEV-048', 'EP-009'
         $left = @($script:Results | Where-Object { $r = $_; $r['status'] -eq 'notEvaluated' -and -not @($expected | Where-Object { $r['id'] -like $_ }).Count })
         $left | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty
         @($script:Results | Where-Object { [string]$_['reason'] -match '^No target set' }) | Should -BeNullOrEmpty -Because 'the profile sets the targets the organisation chooses'

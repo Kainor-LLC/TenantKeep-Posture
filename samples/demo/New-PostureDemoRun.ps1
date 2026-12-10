@@ -721,6 +721,11 @@ Write-Demo '09-intune-config-profiles-settings-catalog' (@($profiles | ForEach-O
         # Removable storage (EP-048) and Endpoint Privilege Management (EP-050), each assigned.
         @{ Id = 'sc-usb'; Name = 'Windows - Removable storage'; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 1; CreatedDateTime = Get-DemoDate 300; LastModifiedDateTime = Get-DemoDate 90; Assignments = 1; Targets = @('group') }
         @{ Id = 'sc-epm-set'; Name = 'Windows - Elevation settings'; Platforms = 'windows10'; Technologies = 'endpointPrivilegeManagement'; TemplateFamily = 'endpointSecurityEndpointPrivilegeManagement'; TemplateDisplayName = 'Elevation settings policy'; SettingCount = 3; CreatedDateTime = Get-DemoDate 120; LastModifiedDateTime = Get-DemoDate 60; Assignments = 1; Targets = @('group') }
+        # A policy left from the Configuration Manager days: one target is a collection and the other a kind the
+        # collector does not know, so whom it reaches is not known (Get-PostureIntuneReach). It adds an exclusion from
+        # the attack surface reduction rules, which leaves EP-009 with no answer, and turns removable drive scanning on,
+        # which cannot save EP-026: the AI brief shows a cause group and a Rows not judged line.
+        @{ Id = 'sc-comgmt'; Name = 'Windows - Co-management leftovers'; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 2; CreatedDateTime = Get-DemoDate 900; LastModifiedDateTime = Get-DemoDate 400; Assignments = 2; Targets = @('configurationManagerCollection', 'unknown') }
         @{ Id = 'sc-epm-rules'; Name = 'Windows - Elevation rules'; Platforms = 'windows10'; Technologies = 'endpointPrivilegeManagement'; TemplateFamily = 'endpointSecurityEndpointPrivilegeManagement'; TemplateDisplayName = 'Elevation rules policy'; SettingCount = 4; CreatedDateTime = Get-DemoDate 120; LastModifiedDateTime = Get-DemoDate 30; Assignments = 1; Targets = @('group') }
     ))
 # No unassigned policy carries device control or Disable Local Admin Merge (EP-048, EP-049).
@@ -797,6 +802,9 @@ $settings = @(
 $asrMode = @{ blockwin32apicallsfromofficemacros = 'audit'; blockprocesscreationsfrompsexecandwmicommands = 'audit' }
 $settings += @($asrIds | ForEach-Object { & $set 'sc-asr' "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$_" "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$($_)_$(if ($asrMode.ContainsKey($_)) { $asrMode[$_] } else { 'block' })" })
 $settings += [ordered]@{ PolicyId = 'sc-usb'; PolicyName = 'Windows - Removable storage'; TemplateFamily = 'none'; TemplateDisplayName = $null; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_policy_config_storage_removablediskdenywriteaccess'; Value = 'device_vendor_msft_policy_config_storage_removablediskdenywriteaccess_1'; Secret = $false }
+$coMgmt = { param([string] $Id, [string] $Value) [ordered]@{ PolicyId = 'sc-comgmt'; PolicyName = 'Windows - Co-management leftovers'; TemplateFamily = 'none'; TemplateDisplayName = $null; Platforms = 'windows10'; SettingDefinitionId = $Id; Value = $Value; Secret = $false } }
+$settings += (& $coMgmt 'device_vendor_msft_policy_config_defender_attacksurfacereductiononlyexclusions' 'C:\Tools\PlotServer\plotsrv.exe')
+$settings += (& $coMgmt 'device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning' 'device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning_1')
 Write-Demo '09-intune-policy-settings' $settings
 Write-Demo '09-intune-apps' @(@{ DisplayName = 'Microsoft 365 Apps for enterprise'; Type = 'officeSuiteApp'; Assignments = 1 }, @{ DisplayName = 'Company Portal'; Type = 'iosStoreApp'; Assignments = 1 }, @{ DisplayName = 'AutoCAD 2026'; Type = 'win32LobApp'; Assignments = 1 })
 Write-Demo '09-intune-app-protection-policies' @(

@@ -1067,6 +1067,16 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
+    Context 'The settings catalog policy list' {
+        It 'asks Graph for every platform name, newer ones included, rather than unknownFutureValue' {
+            $script:PolicyListHeaders = $null
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/deviceManagement/configurationPolicies\?' } { $script:GraphAsked.Add([string]$Uri); $script:PolicyListHeaders = $Headers; & $script:GraphRoute $Uri $PesterBoundParameters['Body'] }
+            $null = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'platform-names') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+            $script:PolicyListHeaders | Should -Not -BeNullOrEmpty -Because 'the list of settings catalog policies was read with headers'
+            $script:PolicyListHeaders['Prefer'] | Should -Be 'include-unknown-enum-members'
+        }
+    }
+
     Context 'Android Enterprise not set up, or refused' {
         It 'records NotFound when Intune answers 404, and fails the step on another status whose text says NotFound' {
             $env:TKP_TEST_ANDROID = 'missing'

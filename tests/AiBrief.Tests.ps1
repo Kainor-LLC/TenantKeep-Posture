@@ -178,20 +178,24 @@ Describe 'What a planner needs from the brief' {
         # Longer than the 400 characters a finding is cut at, with the sentence at its end, where the engine puts it.
         $long = (('The plain reason goes on. ' * 20).Trim()) + ' ' + $left
         $doc = & $script:Shallow $m.findings
-        $target = @($doc.findings | Where-Object { $_.affectedCount -gt 0 })[0]
+        $before = @((& $script:Json $script:Demo.Text).notJudged)
+        $target = @($doc.findings | Where-Object { $_.affectedCount -gt 0 -and $_.id -notin $before })[0]
         $doc.findings = @($doc.findings | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.finding = $long; $c } else { $_ } })
         $m.findings = $doc
         $m.results = @($m.results | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.reason = $long; $c.notJudged = $left; $c } else { $_ } })
         $text = & $script:Brief $m
         $block = [regex]::Match($text, "(?ms)^- \*\*$($target.id)\*\* (.*?)(?=^- |^#|\n\n)").Groups[1].Value
-        $whole = & $script:Md $left
+        # The line's own lead-in says "Rows not judged", so the sentence is written from after its "Not judged: ".
+        $whole = & $script:Md ($left -replace '^Not judged: ', '')
         $block | Should -Match ('(?m)^  - Rows not judged \(the fail stands on what was judged, and they may be affected too\): ' + [regex]::Escape($whole) + '$')
+        $block | Should -Not -Match 'Rows not judged [^\n]*: Not judged:' -Because 'the lead-in is said once'
         [regex]::Matches($text, [regex]::Escape($whole)).Count | Should -Be 1 -Because 'it is said once, whole, and not again in the cut finding'
         $block | Should -Match "$($target.affectedCount) affected [^\n]*; rows not judged are not in this count"
         (& $script:Section $text 1) | Should -Match 'A finding with a "Rows not judged" line'
-        (& $script:Json $text).notJudged | Should -Be @($target.id)
-        # The demo has no such finding, and says nothing of it.
-        $script:Demo.Text | Should -Not -Match 'Rows not judged'
+        @((& $script:Json $text).notJudged | Sort-Object) | Should -Be @(@($before) + $target.id | Sort-Object)
+        # Since 2026-12-09 the demo has one such finding of its own (EP-026, beside a policy whose reach is not known).
+        $before | Should -Be @('EP-026')
+        [regex]::Matches($script:Demo.Text, '(?m)^  - Rows not judged ').Count | Should -Be 1
     }
 
     It 'says in section 3 the licences the profile lists that no subscription carries, the files left from an earlier attempt and where the run stopped' {

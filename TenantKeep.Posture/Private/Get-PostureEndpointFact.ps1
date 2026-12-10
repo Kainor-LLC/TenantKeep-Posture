@@ -180,11 +180,22 @@ function Get-PostureEndpointFact {
     $settings = & $load '09-intune-policy-settings'
     $settingIds = @('EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-008', 'EP-009', 'EP-010', 'EP-011', 'EP-012', 'EP-013', 'EP-015', 'EP-016', 'EP-017', 'EP-026', 'EP-027', 'EP-028', 'EP-029', 'EP-030', 'EP-031', 'EP-032', 'EP-033', 'EP-036', 'EP-047', 'EP-048', 'EP-049')
     $creditedRows = 0
+    # The members of Graph beta's deviceManagementConfigurationPlatforms but its unknownFutureValue sentinel, which says
+    # Graph held the real name back: a row on that, or on a name not in the list, is a platform not known.
+    $knownPlatforms = 'none', 'android', 'iOS', 'macOS', 'windows10X', 'windows10', 'linux', 'androidEnterprise', 'aosp', 'visionOS', 'tvOS'
+    $platformsUnknown = @(if ($null -ne $settings) { & $rows $settings | Where-Object { [string](Get-PostureValue $_ 'Platforms') } | ForEach-Object { $row = $_; ([string](Get-PostureValue $row 'Platforms')) -split '[\s,]+' | Where-Object { $_ -and $_ -notin $knownPlatforms } | ForEach-Object { "$([string](Get-PostureValue $row 'PolicyName')): $_" } } | Select-Object -Unique })
     if ($null -eq $settings) { & $missing $settingIds '09-intune-policy-settings' }
     # A setting row that does not say its definition or its platforms, or does not carry its value (empty for a kind
     # of setting the collector does not read), could be the one asked for. So could a policy of the catalog that does
     # not say its template.
     elseif (-not $templatesSaid -or -not (Test-PostureRowValue @(& $rows $settings) 'SettingDefinitionId') -or -not (Test-PostureRowPresent @(& $rows $settings) 'Value', 'Platforms')) { foreach ($id in $settingIds) { $notEvaluated[$id] = "A row of 09-intune-policy-settings.json does not say its setting, its platforms or its value, or a policy does not say its template. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
+    # A row whose platforms name one TenantKeep does not know could be a Windows or macOS row under a name of its own,
+    # and the rows below are sorted by platform: read as neither, a setting it holds would be dropped, and a check could
+    # pass without it. The names known are those of Graph beta's deviceManagementConfigurationPlatforms, a list of flags
+    # written comma-separated (verify on a policy with more than one); unknownFutureValue is Graph withholding a name.
+    elseif ($platformsUnknown.Count -gt 0) {
+        foreach ($id in $settingIds) { $notEvaluated[$id] = "A row of 09-intune-policy-settings.json names a platform TenantKeep does not know (policy and platform: $(@($platformsUnknown | Select-Object -First 3) -join '; ')$(if ($platformsUnknown.Count -gt 3) { "; and $($platformsUnknown.Count - 3) more" })), so whether its setting reaches Windows or macOS devices is not known. Check the policy's platform in the Intune admin center. unknownFutureValue means Graph did not name it: collect Intune again ($(Get-PostureResumeCommand -Collector Intune)), which asks for every name." }
+    }
     else {
         # Every row saved, for EP-048 and EP-049, which read whom each policy reaches themselves.
         $saved = @(& $rows $settings)

@@ -572,3 +572,20 @@ Describe 'Multifactor authentication for device registration asked by Conditiona
         $r.status | Should -Be 'notEvaluated' -Because $r.reason
     }
 }
+
+Describe 'A policy in a state TenantKeep does not know' {
+    It 'gives a check whose answer turns on it no answer with the cause caPolicyState, for the AI brief to ask about' {
+        $dir = Join-Path $script:Root 'odd-state'
+        Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+        $file = Join-Path $dir 'policies.json'
+        $policies = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable -Depth 30)
+        foreach ($p in $policies) { $p['state'] = 'enabledLaterThisYear' }
+        ConvertTo-Json -InputObject $policies -Depth 30 | Set-Content -LiteralPath $file
+        $alternatives = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { Clear-PostureEvidenceCache -Confirm:$false; (Get-PostureCaFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds @{}).alternatives }
+        $alternatives.cause | Should -Be 'caPolicyState'
+        $results = @((Invoke-PostureChecks -Evidence $dir -Domain ca -PassThru).results)
+        $open = @($results | Where-Object { $_.status -eq 'notEvaluated' -and [string]$_.reason -match 'in a state TenantKeep does not know' })
+        $open.Count | Should -BeGreaterThan 0
+        @($open | Where-Object { $_.cause -ne 'caPolicyState' }).Count | Should -Be 0
+    }
+}

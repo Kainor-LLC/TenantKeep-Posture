@@ -43,7 +43,8 @@ Describe 'The questions, from what the run does not know' {
         $two = & $script:Section (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text 2
         $two | Should -Match 'Is Microsoft Entra Workload ID held, .*does not list its service plans'
         $two | Should -Match '(?m)^\| Licence: Microsoft Entra ID P1 \| held \|'
-        $two | Should -Not -Match '\| missing \|'
+        # Since 2026-12-09 the table can hold a service the profile answers (the demo's Azure subscription); no licence is missing.
+        $two | Should -Not -Match '\| Licence: [^|\n]*\| missing \|'
     }
 
     It 'asks for each profile answer left empty, and for one the evidence contradicts' {
@@ -195,7 +196,7 @@ Describe 'The questions, from what the run does not know' {
 
     It 'asks whom the policies reach when that is why checks have no answer, and groups them under one cause with each check''s own detail' {
         $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
-        $two = @($m.results | Where-Object { $_.status -eq 'notEvaluated' } | Select-Object -First 2)
+        $two = @($m.results | Where-Object { $_.status -eq 'notEvaluated' -and -not $_.cause } | Select-Object -First 2)
         $two.Count | Should -Be 2
         $why = @{
             ([string]$two[0].id) = '1 settings catalog policy in 09-intune-config-profiles-settings-catalog.json does not say whom it reaches, in the count of assignments or the kinds of targets (Policy zq-north), and the answer turns on whether it reaches anybody.'
@@ -213,9 +214,13 @@ Describe 'The questions, from what the run does not know' {
         $group = [regex]::Match($five, '(?ms)^- \*\*Whom an Intune policy reaches is not known\.\*\* [^\n]*\n((?:  - [^\n]*\n)+)').Groups[1].Value
         $group | Should -Match "(?m)^  - $($two[0].id) [^\n]*Policy zq-north"
         $group | Should -Match "(?m)^  - $($two[1].id) [^\n]*Policy zq-south"
-        @((& $script:Json $text).noAnswerCauses.unknownReach | Sort-Object) | Should -Be @($two.id | Sort-Object)
-        # The demo has none of these causes, and asks nothing of them.
-        @(& $script:Questions $script:Demo.Text | Where-Object { $_ -match 'Whom do the Intune policies|attack surface reduction rules named|mobile threat defense connector' }) | Should -BeNullOrEmpty
+        # The demo's own EP-009 (since 2026-12-09) is under the same cause.
+        @((& $script:Json $text).noAnswerCauses.unknownReach | Sort-Object) | Should -Be @(@($two.id) + 'EP-009' | Sort-Object)
+        # Since 2026-12-09 the demo has one such policy of its own, which leaves EP-009 with no answer, and none of the
+        # other causes.
+        @(& $script:Questions $script:Demo.Text | Where-Object { $_ -match 'Whom do the Intune policies named' -and $_ -match 'EP-009' }).Count | Should -Be 1
+        @(& $script:Questions $script:Demo.Text | Where-Object { $_ -match 'attack surface reduction rules named|mobile threat defense connector' }) | Should -BeNullOrEmpty
+        (& $script:Json $script:Demo.Text).noAnswerCauses.unknownReach | Should -Be @('EP-009')
     }
 
     It 'asks about attack surface reduction rules the policies set differently and a mobile threat defense connector that is not known to report' {
@@ -230,6 +235,98 @@ Describe 'The questions, from what the run does not know' {
         $one = & $script:Section $text 1
         $one | Should -Match 'Intune applies none of them, so plan to make the policies agree'
         $one | Should -Match 'gone quiet or never reported'
+    }
+
+    It 'asks a licence question whose why reads on its own, and says that other projects need the licence for reasons of their own' {
+        $run = & $script:Copy
+        Remove-Item -LiteralPath (Join-Path $run.Evidence '01-subscribed-skus.json')
+        & $script:EditProfile $run.Client { param($p) $p['licenses'] = @() }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        $p1 = @(& $script:Questions $brief.Text | Where-Object { $_.Contains('Is Microsoft Entra ID P1 held', [System.StringComparison]::Ordinal) })
+        $p1.Count | Should -Be 1
+        $p1[0] | Should -Match 'Why: Leaving the emergency access accounts out of every sign-in policy needs Conditional Access, which comes with Microsoft Entra ID P1\.'
+        $p1[0] | Should -Match 'Other projects need it for reasons of their own, which section 5 gives under each\.'
+        # A requirement only one project names keeps its why alone.
+        $one = @(& $script:Questions $brief.Text | Where-Object { $_.Contains('Is Microsoft Defender for Cloud Apps held', [System.StringComparison]::Ordinal) })
+        $one.Count | Should -Be 1
+        $one[0] | Should -Not -Match 'Other projects need it'
+    }
+
+    It 'asks whether the profile''s azure: none is right, which is also its default, in one question with the Azure collection' {
+        # The demo's profile says azure: none and the run did not collect Azure.
+        $check = {
+            param($Brief)
+            $Text = $Brief.Text
+            $q = @(& $script:Questions $Text)
+            $q | Should -Not -Match 'Is this in place, or can it be: An Azure subscription\?'
+            $merged = @($q | Where-Object { $_ -match 'The profile says Azure is not used, which is also what it holds before anyone is asked\. Is that right\? If Azure is used, is An Azure subscription in place for this work, and should Azure be collected as well\?' -and $_ -match 'To collect it: ' -and $_ -match 'Resume-PostureRun' })
+            $merged.Count | Should -Be 1
+            # Everything the collection's own question says: how many checks wait for it, its note, who and how.
+            $row = @($Brief.Model.completion | Where-Object { $_.id -eq 'azure' })[0]
+            $merged[0] | Should -Match "To collect it: $($row.checks) checks wait for the Azure collection\. "
+            $merged[0] | Should -Match 'Skipped when the run started'
+            $merged[0] | Should -Match 'Who: '
+            @($q | Where-Object { $_ -match 'Azure be collected as well\?' }).Count | Should -Be 1 -Because 'the collection is asked in the same question, not apart'
+            (& $script:Section $Text 2) | Should -Not -Match '\| Service: An Azure subscription \| missing'
+        }
+        & $check $script:Demo
+        # A profile nobody answered: New-PostureProfile writes azure: none as its default.
+        $run = & $script:Copy
+        $default = Join-Path $TestDrive "client-default-$(($script:N++))"
+        $null = New-Item -ItemType Directory -Path $default
+        New-PostureProfile -Evidence $run.Evidence -NonInteractive -ClientName Fernquill -Path (Join-Path $default 'profile.json') 6>$null 3>$null | Out-Null
+        (Get-Content -Raw -LiteralPath (Join-Path $default 'profile.json') | ConvertFrom-Json -AsHashtable)['azure'] | Should -Be 'none'
+        & $check (& $script:Report -Evidence $run.Evidence -Client $default)
+        # Azure collected and no subscription seen (an account with no role on one): nothing to collect, and nothing asked to be.
+        $run = & $script:Copy
+        [System.IO.File]::WriteAllText((Join-Path $run.Evidence 'az-01-subscriptions.json'), '[]')
+        $log = Join-Path $run.Path 'logs' 'run.json'
+        $plan = Get-Content -Raw -LiteralPath $log | ConvertFrom-Json -AsHashtable
+        $plan['skipped'].Remove('Azure')
+        ConvertTo-Json -InputObject $plan -Depth 10 | Set-Content -LiteralPath $log
+        $text = (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text
+        $q = @(& $script:Questions $text | Where-Object { $_ -match 'The profile says Azure is not used' })
+        $q.Count | Should -Be 1
+        $q[0] | Should -Match 'Is that right\? If Azure is used, is An Azure subscription in place for this work\? Why: .*az-01-subscriptions\.json lists no subscription the account could see\.'
+        @(& $script:Questions $text | Where-Object { $_ -match 'collected as well' }) | Should -BeNullOrEmpty
+        # With the profile silent, the question is the plain one.
+        $run = & $script:Copy
+        & $script:EditProfile $run.Client { param($p) $p.Remove('azure') }
+        (& $script:Section (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text 2) | Should -Match 'Is this in place, or can it be: An Azure subscription\?'
+    }
+
+    It 'asks about a Conditional Access policy and a subscription in a state TenantKeep does not know, under a cause of each' {
+        $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
+        $two = @($m.results | Where-Object { $_.status -eq 'notEvaluated' } | Select-Object -First 2)
+        $cause = @{ ([string]$two[0].id) = 'caPolicyState'; ([string]$two[1].id) = 'subscriptionState' }
+        $m.results = @(foreach ($x in $m.results) { if ($cause.ContainsKey([string]$x.id)) { $c = [ordered]@{}; foreach ($k in $x.get_Keys()) { $c[$k] = $x[$k] }; $c.cause = $cause[[string]$x.id]; $c } else { $x } })
+        $text = InModuleScope TenantKeep.Posture -Parameters @{ M = $m } { param($M) ConvertTo-PostureAiBrief -Report $M }
+        $q = @(& $script:Questions $text)
+        @($q | Where-Object { $_ -match "Is each Conditional Access policy named in section 5 under ""A Conditional Access policy in a state TenantKeep does not know"" on, off or report-only.*$($two[0].id)\b" }).Count | Should -Be 1
+        @($q | Where-Object { $_ -match "Is each subscription named in section 5 under ""An Azure subscription in a state TenantKeep does not know"" in use.*$($two[1].id)\b" }).Count | Should -Be 1
+        $one = & $script:Section $text 1
+        $one | Should -Match '(?m)^- A Conditional Access policy in a state TenantKeep does not know \(Q\d+\): .*Entra admin center'
+        $one | Should -Match '(?m)^- An Azure subscription in a state TenantKeep does not know \(Q\d+\): .*Azure portal'
+        $five = & $script:Section $text 5
+        [regex]::Matches($five, '(?m)^- \*\*A Conditional Access policy in a state TenantKeep does not know\.\*\* ').Count | Should -Be 1
+        (& $script:Json $text).noAnswerCauses.caPolicyState | Should -Be @($two[0].id)
+        (& $script:Json $text).noAnswerCauses.subscriptionState | Should -Be @($two[1].id)
+    }
+
+    It 'tells the person to collect Intune again first where a check under an Intune cause says so, rather than sending them only to the admin center' {
+        $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
+        $two = @($m.results | Where-Object { $_.status -eq 'notEvaluated' -and -not $_.cause } | Select-Object -First 2)
+        $cause = @{ ([string]$two[0].id) = 'unknownReach'; ([string]$two[1].id) = 'mtdConnector' }
+        $m.results = @(foreach ($x in $m.results) { if ($cause.ContainsKey([string]$x.id)) { $c = [ordered]@{}; foreach ($k in $x.get_Keys()) { $c[$k] = $x[$k] }; $c.cause = $cause[[string]$x.id]; $c } else { $x } })
+        $text = InModuleScope TenantKeep.Posture -Parameters @{ M = $m } { param($M) ConvertTo-PostureAiBrief -Report $M }
+        $q = @(& $script:Questions $text)
+        foreach ($pattern in 'Whom do the Intune policies named', 'Is the mobile threat defense connector on') {
+            @($q | Where-Object { $_ -match $pattern -and $_ -match 'Where a check''s own reason in section 5 says to collect Intune again, do that first' }).Count | Should -Be 1 -Because $pattern
+        }
+        $one = & $script:Section $text 1
+        foreach ($title in 'Whom an Intune policy reaches is not known', 'A mobile threat defense connector that does not say it is on, used and reporting') {
+            $one | Should -Match ("(?m)^- $([regex]::Escape($title)) \(Q\d+\): [^\n]*Where a check's own reason says to collect Intune again, plan that first") -Because $title
+        }
     }
 
     It 'names no subscription it does not know in the shared copy' {

@@ -26,12 +26,14 @@ function ConvertTo-PostureAiBrief {
         profile answers that are empty, contradicted or show less than the evidence, goal ids it does not know,
         products not named, targets not set; failed reads and the collections not made; the causes of a no answer the
         person can look up (whom an Intune policy reaches, attack surface reduction rules set differently or to a value
-        not read, a mobile threat defense connector that does not say it is reporting), from each result's cause; and
-        the assumptions of the plan. Section 1 adds a rule for each such cause the run has, and for a finding with rows
-        not judged.
+        not read, a mobile threat defense connector that does not say it is reporting, a Conditional Access policy or an
+        Azure subscription in a state TenantKeep does not know), from each result's cause; and the assumptions of the
+        plan. Section 1 adds a rule for each such cause the run has, and for a finding with rows not judged. Where a
+        check under an Intune cause says to collect Intune again, the question and the rule say that comes first.
 
         A finding's text is cut at 400 characters, and other values at 500 (findings.json holds them whole). The
-        engine's Not judged sentence (the result's notJudged) is not: it has a line of its own under the finding, and
+        engine's Not judged sentence (the result's notJudged) is not: it has a line of its own under the finding, which
+        says "Rows not judged" once and leaves out the sentence's own "Not judged: ", and
         the affected count says it leaves those rows out, or that it counts the part that was read. Under "No answer
         yet" the checks with a cause are grouped once by it, each with its own reason (cut at 1000) or, for the
         licences, the licence it needs; the rest are grouped by their reason. When the licences are not known, Run
@@ -133,10 +135,12 @@ function New-PostureAiBriefText {
     # to Configuration Manager collections has no cause of its own: the providers count it, and it comes out as one
     # whose reach is not known or as an attack surface reduction rule set differently, so the rules of both name it.
     $causeTitle = [ordered]@{
-        licencesUnknown = 'The licences are not known'
-        unknownReach    = 'Whom an Intune policy reaches is not known'
-        asrSettings     = 'Attack surface reduction rules set differently by policies, or to a value TenantKeep does not read'
-        mtdConnector    = 'A mobile threat defense connector that does not say it is on, used and reporting'
+        licencesUnknown   = 'The licences are not known'
+        unknownReach      = 'Whom an Intune policy reaches is not known'
+        asrSettings       = 'Attack surface reduction rules set differently by policies, or to a value TenantKeep does not read'
+        mtdConnector      = 'A mobile threat defense connector that does not say it is on, used and reporting'
+        caPolicyState     = 'A Conditional Access policy in a state TenantKeep does not know'
+        subscriptionState = 'An Azure subscription in a state TenantKeep does not know'
     }
     $causeOf = { param($x) $c = [string](& $v $x 'cause'); $(if ($c -and $causeTitle.Contains($c)) { $c }) }
     $byCause = [ordered]@{}
@@ -152,14 +156,33 @@ function New-PostureAiBriefText {
     $ask = { param([string] $Group, [string] $Text, [string] $Why, $Projects) $questions.Add([ordered]@{ id = "Q$($questions.Count + 1)"; group = $Group; text = $Text; why = $Why; projects = @($Projects | Where-Object { $_ }) }) }
 
     $gPre = 'Licences, roles, permissions and services'
+    $azureFolded = $false
     foreach ($q in @($facts.requires | Where-Object { $_.state -eq 'unknown' })) {
+        # A subscription the profile's azure: none seems to answer: that none is also the profile's default, so it is
+        # what is asked, with the Azure collection (catalog completion id azure) folded in rather than asked apart.
+        if ($q.kind -eq 'service' -and $q.profileSaysNone) {
+            $azureRead = @(@($(if ($r.Contains('completion')) { $r['completion'] }) | Where-Object { $_ -and [string]$_.id -eq 'azure' }))
+            # With the Azure collection still to make, it is asked here with everything its own question says: how many
+            # checks wait for it, its note, who and how. Without one, Azure was read (or is not to be), and no collection is asked.
+            $how = $(if ($azureRead.Count) {
+                    $t = $azureRead[0]
+                    $command = $(if ([string]$t.get -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { ConvertTo-PostureMarkdownText (& $clean $t.get) -As TableCommand } else { & $esc $t.get })
+                    " To collect it: $(if ($null -ne $t.checks) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for the Azure collection. " })$(if ($t.note) { "$(& $esc ([string]$t.note).TrimEnd('.')). " })$(if ($t.who) { "Who: $(& $esc $t.who). " })How: $command"
+                })
+            if ($azureRead.Count) { $azureFolded = $true }
+            $tail = $(if ($azureRead.Count) { ', and should Azure be collected as well?' } else { '?' })
+            & $ask $gPre "The profile says Azure is not used, which is also what it holds before anyone is asked. Is that right? If Azure is used, is $(& $esc $q.name) in place for this work$tail" "$(& $esc $q.why) $(& $esc (& $evidenceOf $q)) $(& $many @($q.checks).Count 'check waits' 'checks wait'): $(& $ids $q.checks 12).$how" $q.projects
+            continue
+        }
         $say1 = $(switch ($q.kind) {
                 'license' { "Is $(& $esc $q.name) held, for everyone the work covers?" }
                 'role' { "Who can act with the $(& $esc $q.name) role when it is needed?" }
                 'permission' { "Can this be given: $(& $esc $q.name)?" }
                 default { "Is this in place, or can it be: $(& $esc $q.name)?" }
             })
-        & $ask $gPre $say1 "$(& $esc $q.why) $(& $esc (& $evidenceOf $q)) $(& $many @($q.checks).Count 'check waits' 'checks wait'): $(& $ids $q.checks 12)." $q.projects
+        # The first project's reason; a requirement several projects name for reasons of their own says so.
+        $others = $(if (@($q.whys).Count -gt 1) { ' Other projects need it for reasons of their own, which section 5 gives under each.' })
+        & $ask $gPre $say1 "$(& $esc $q.why)$others $(& $esc (& $evidenceOf $q)) $(& $many @($q.checks).Count 'check waits' 'checks wait'): $(& $ids $q.checks 12)." $q.projects
     }
     $known = @($facts.requires | Where-Object { $_.state -ne 'unknown' })
     if ($known.Count) {
@@ -197,15 +220,22 @@ function New-PostureAiBriefText {
         $waiting = @($noAnswer | Where-Object { $reason = [string]$_.reason; @($b.names | Where-Object { $_ -and $reason.Contains($_, [System.StringComparison]::OrdinalIgnoreCase) }).Count } | ForEach-Object { $_.id })
         & $ask $gRead "$(& $esc $b.cause): can $(if (@($b.steps).Count -eq 1) { 'this read' } else { 'these reads' }) be made and collected again: $(& $ids @($b.steps) 25)?" "$(& $esc $b.advice) Until then the checks that need it have no answer, and that is neither a pass nor a fail." (& $inProject $waiting)
     }
-    foreach ($t in @($(if ($r.Contains('completion')) { $r['completion'] }) | Where-Object { $_ })) {
+    # The profile's azure: none, which is also its default before anyone is asked: an Azure collection still to make is
+    # asked against it, so that this question and the subscription's do not say different things.
+    $azureSaidNone = @(@($answers.profile) | Where-Object { $_ -and [string]$_.id -eq 'azure' -and [string]$_.value -eq 'none' }).Count -gt 0
+    foreach ($t in @($(if ($r.Contains('completion')) { $r['completion'] }) | Where-Object { $_ -and -not ($azureFolded -and [string]$_.id -eq 'azure') })) {
         $how = $(if ([string]$t.get -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { ConvertTo-PostureMarkdownText (& $clean $t.get) -As TableCommand } else { & $esc $t.get })
-        & $ask $gRead "Should $(& $esc $t.title) be collected as well?" "$(if ($null -ne $t.checks) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for it. " })$(if ($t.note) { "$(& $esc $t.note). " })Who: $(& $esc $t.who). How: $how" @()
+        $lead = $(if ($azureSaidNone -and [string]$t.id -eq 'azure') { 'The profile says Azure is not used, which is also what it holds before anyone is asked. If Azure is used, should it be collected as well?' } else { "Should $(& $esc $t.title) be collected as well?" })
+        & $ask $gRead $lead "$(if ($null -ne $t.checks) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for it. " })$(if ($t.note) { "$(& $esc $t.note). " })Who: $(& $esc $t.who). How: $how" @()
     }
 
     $gLook = 'What someone can look up in the admin centers'
+    # A setting row that names no policy, or a connector property an older collection did not read, is not in the admin
+    # center to look up: the check's own reason says to collect Intune again, and that comes first.
+    $collectFirst = 'Where a check''s own reason in section 5 says to collect Intune again, do that first: the admin center cannot show what the collection did not read.'
     $waitingOn = { param($k) $l = @($byCause[$k]); "$(& $many $l.Count 'check has' 'checks have') no answer until then: $(& $ids @($l | ForEach-Object { $_.id }) 40)." }
     if ($byCause.Contains('unknownReach')) {
-        & $ask $gLook "Whom do the Intune policies named in section 5 under ""$($causeTitle['unknownReach'])"" reach: a group, all users or all devices, or only Configuration Manager collections?" "Each policy's assignments in the Intune admin center say it. TenantKeep reads the count of assignments and the kinds of targets, and these policies do not say enough. $(& $waitingOn 'unknownReach')" (& $inProject @($byCause['unknownReach'] | ForEach-Object { $_.id }))
+        & $ask $gLook "Whom do the Intune policies named in section 5 under ""$($causeTitle['unknownReach'])"" reach: a group, all users or all devices, or only Configuration Manager collections?" "Each policy's assignments in the Intune admin center say it. TenantKeep reads the count of assignments and the kinds of targets, and these policies do not say enough. $collectFirst $(& $waitingOn 'unknownReach')" (& $inProject @($byCause['unknownReach'] | ForEach-Object { $_.id }))
         $causeAsk['unknownReach'] = $questions[$questions.Count - 1].id
     }
     if ($byCause.Contains('asrSettings')) {
@@ -213,8 +243,16 @@ function New-PostureAiBriefText {
         $causeAsk['asrSettings'] = $questions[$questions.Count - 1].id
     }
     if ($byCause.Contains('mtdConnector')) {
-        & $ask $gLook 'Is the mobile threat defense connector on, is its data used, and when did it last report?' "The Intune admin center shows each connector's state, where its data is used and when it last reported. A connector that has gone quiet or never reported sends no threat level. $(& $waitingOn 'mtdConnector')" (& $inProject @($byCause['mtdConnector'] | ForEach-Object { $_.id }))
+        & $ask $gLook 'Is the mobile threat defense connector on, is its data used, and when did it last report?' "The Intune admin center shows each connector's state, where its data is used and when it last reported. A connector that has gone quiet or never reported sends no threat level. $collectFirst $(& $waitingOn 'mtdConnector')" (& $inProject @($byCause['mtdConnector'] | ForEach-Object { $_.id }))
         $causeAsk['mtdConnector'] = $questions[$questions.Count - 1].id
+    }
+    if ($byCause.Contains('caPolicyState')) {
+        & $ask $gLook "Is each Conditional Access policy named in section 5 under ""$($causeTitle['caPolicyState'])"" on, off or report-only, as the Entra admin center shows it?" "Microsoft's data gave these policies a state this version of TenantKeep does not know, so whether they are enforced is not known, and the answers turn on it. $(& $waitingOn 'caPolicyState')" (& $inProject @($byCause['caPolicyState'] | ForEach-Object { $_.id }))
+        $causeAsk['caPolicyState'] = $questions[$questions.Count - 1].id
+    }
+    if ($byCause.Contains('subscriptionState')) {
+        & $ask $gLook "Is each subscription named in section 5 under ""$($causeTitle['subscriptionState'])"" in use, and what state does the Azure portal show for it?" "Azure gave these subscriptions a state this version of TenantKeep does not know, so whether they are in use is not known, and the answers turn on it. $(& $waitingOn 'subscriptionState')" (& $inProject @($byCause['subscriptionState'] | ForEach-Object { $_.id }))
+        $causeAsk['subscriptionState'] = $questions[$questions.Count - 1].id
     }
 
     $gAssume = 'Assumptions the plan makes'
@@ -266,10 +304,12 @@ function New-PostureAiBriefText {
         )) { & $line "- $s" }
     # What to do with each cause of a no answer this run has, and with a fail that left rows out.
     $causeRule = @{
-        licencesUnknown = 'no check that needs a licence has an answer; section 3, Licences, says why and how to name them. Do not take a licence as held or missing: ask which are held, and plan those checks once that is known.'
-        unknownReach    = 'ask the person to open each policy''s assignments in the Intune admin center. A policy that reaches a group, all users or all devices counts for the checks that need its settings. One assigned only to Configuration Manager collections does not count toward a setting a check asks for, though the devices in those collections get its settings, so a setting in it that weakens a protection still counts. Take the answer as the customer''s word, plan from it, and confirm with a new run.'
-        asrSettings     = 'ask which state each policy sets for the rules named, and whether any device is in the groups of more than one of them. On a device that gets policies that disagree on a rule, Intune applies none of them, so plan to make the policies agree rather than counting on the stronger one. A policy assigned only to Configuration Manager collections is one of them. A value TenantKeep does not read is to be read in the Intune admin center.'
-        mtdConnector    = 'ask whether the connector is on, whether its data is used, and when it last reported. One that has gone quiet or never reported sends no threat level, so nothing that relies on it gets one: plan it as missing until the person sees a recent report.'
+        licencesUnknown   = 'no check that needs a licence has an answer; section 3, Licences, says why and how to name them. Do not take a licence as held or missing: ask which are held, and plan those checks once that is known.'
+        unknownReach      = 'ask the person to open each policy''s assignments in the Intune admin center. A policy that reaches a group, all users or all devices counts for the checks that need its settings. One assigned only to Configuration Manager collections does not count toward a setting a check asks for, though the devices in those collections get its settings, so a setting in it that weakens a protection still counts. Take the answer as the customer''s word, plan from it, and confirm with a new run. Where a check''s own reason says to collect Intune again, plan that first: setting rows that name no policy are not in the admin center to look up.'
+        asrSettings       = 'ask which state each policy sets for the rules named, and whether any device is in the groups of more than one of them. On a device that gets policies that disagree on a rule, Intune applies none of them, so plan to make the policies agree rather than counting on the stronger one. A policy assigned only to Configuration Manager collections is one of them. A value TenantKeep does not read is to be read in the Intune admin center.'
+        mtdConnector      = 'ask whether the connector is on, whether its data is used, and when it last reported. One that has gone quiet or never reported sends no threat level, so nothing that relies on it gets one: plan it as missing until the person sees a recent report. Where a check''s own reason says to collect Intune again, plan that first: an older collection did not read everything the check needs.'
+        caPolicyState     = 'ask what the Entra admin center shows for each policy named: On, Off or Report-only. Only a policy that is On enforces anything. Take the answer as the customer''s word, plan from it, and confirm with a run of a later version of TenantKeep, which may know the state.'
+        subscriptionState = 'ask what the Azure portal shows for each subscription named, and whether anything in it is in use. Plan a subscription in use as one the Azure checks cover, and confirm with a run of a later version of TenantKeep, which may know the state.'
     }
     foreach ($k in $byCause.get_Keys()) { & $line "- $($causeTitle[$k])$(if ($causeAsk.Contains($k)) { " ($($causeAsk[$k]))" }): $($causeRule[$k])" }
     if ($rowsLeft.Count) { & $line '- A finding with a "Rows not judged" line fails on what was judged. The rows not judged may be affected too, and its affected count leaves them out: plan the fix for them as well, and do not read the count as the total.' }
@@ -420,7 +460,8 @@ function New-PostureAiBriefText {
         $without = [string](& $v $own 'judgedOnPart') -replace '(?s)\s*Judged on part of the data: .*$', ''
         if ($left -and $without -like 'Judged without what TenantKeep does not know:*') { $told = ($told.Replace($without, ' ') -replace '\s{2,}', ' ').Trim() }
         & $line "  - Rank $($f.rank).$(if ($said -or $told) { ' Found: ' })$said$(if ($said) { '.' })$(if ($told) { "$(if ($said) { ' ' })$(& $esc $told 400)" })"
-        if ($left) { & $line "  - Rows not judged (the fail stands on what was judged, and they may be affected too): $(& $esc $left ([int]::MaxValue))" }
+        # The engine's sentence opens with its own "Not judged: ", which this line's lead-in already says.
+        if ($left) { & $line "  - Rows not judged (the fail stands on what was judged, and they may be affected too): $(& $esc ($left -replace '^\s*Not judged:\s*', '') ([int]::MaxValue))" }
         if ([string]$f.severity -notin $WithoutSteps) { & $line "  - Fix: $(@(@($f.steps) | ForEach-Object { & $step $_ $card }) -join ' ')" }
         if ($f.userImpact) { & $line "  - Impact $(& $esc $f.userImpact.level)$(if ($f.userImpact.whatUsersNotice) { ": $(& $esc $f.userImpact.whatUsersNotice)" })" }
         if ($f.learn) { & $line "  - Learn: $(& $url $f.learn)" }

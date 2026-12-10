@@ -1255,6 +1255,8 @@ function Get-PostureCaFact {
         $more = $(if ($oddState.Count -gt 5) { " and $($oddState.Count - 5) more" } else { '' })
         $alternatives = @{
             reason    = "$($oddState.Count) Conditional Access $(if ($oddState.Count -eq 1) { 'policy is' } else { 'policies are' }) in a state TenantKeep does not know, so whether $(if ($oddState.Count -eq 1) { 'it is' } else { 'they are' }) in force is not known, and the answer turns on it: $($named -join '; ')$more. Check the policy in the Entra admin center; a later version of TenantKeep may know the state."
+            # A person can read the state in the Entra admin center, so the AI brief asks for it under this cause.
+            cause     = 'caPolicyState'
             notJudged = "Not judged: $($oddState.Count) Conditional Access $(if ($oddState.Count -eq 1) { 'policy' } else { 'policies' }) in a state TenantKeep does not know ($($named -join '; ')$more). The check fails whichever state $(if ($oddState.Count -eq 1) { 'it is' } else { 'they are' }) in."
             results   = @(foreach ($as in $knownStates) { Get-PostureCaFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -UnknownStateAs $as })
         }

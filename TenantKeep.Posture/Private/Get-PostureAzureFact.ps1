@@ -1157,6 +1157,8 @@ function Get-PostureAzureFact {
         $more = $(if ($oddSubs.Count -gt 5) { " and $($oddSubs.Count - 5) more" } else { '' })
         $alternatives = @{
             reason    = "$($oddSubs.Count) subscription$(if ($oddSubs.Count -eq 1) { ' is' } else { 's are' }) in a state TenantKeep does not know, so whether $(if ($oddSubs.Count -eq 1) { 'it is' } else { 'they are' }) in use is not known, and the answer turns on it: $($named -join '; ')$more. Check the subscription in the Azure portal; a later version of TenantKeep may know the state."
+            # A person can read the state in the Azure portal, so the AI brief asks for it under this cause.
+            cause     = 'subscriptionState'
             notJudged = "Not judged: $($oddSubs.Count) subscription$(if ($oddSubs.Count -eq 1) { '' } else { 's' }) in a state TenantKeep does not know ($($named -join '; ')$more). The check fails whether or not $(if ($oddSubs.Count -eq 1) { 'it is' } else { 'they are' }) in use."
             results   = @(Get-PostureAzureFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -UnknownStateAs 'Enabled')
         }

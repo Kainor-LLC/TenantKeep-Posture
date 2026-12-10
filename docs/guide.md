@@ -459,10 +459,14 @@ earlier project), every profile answer that is empty, that the evidence contradi
 product the profile leaves unclear, a target nobody set, every read that failed or collection not made, every no answer
 whose cause someone can look up in an admin center (whom an Intune policy reaches, attack surface reduction rules
 policies set differently or to a value TenantKeep does not read, a mobile threat defense connector that does not say
-it is on and reporting), and every assumption the plan makes; the environment as known, each fact with its basis; the
+it is on and reporting, a Conditional Access policy or an Azure subscription in a state TenantKeep does not know), and
+every assumption the plan makes; the environment as known, each fact with its basis; the
 target by domain; the path, with each project's prerequisites and findings (what was found, fix steps, effort, user
 impact, licence, guidance); and a small JSON block of the ids. The instructions add a rule for each cause of a no
 answer the run has: what to ask, and what a policy assigned only to Configuration Manager collections counts for.
+Where a check under an Intune cause says to collect Intune again, the question and the rule say that comes first. A
+profile's `azure: none` is also what it holds before anyone is asked, so it is never taken as an answer: with no
+subscription listed, the brief asks whether that none is right, in one question with the Azure collection still to make.
 
 The path ends with "No answer yet, and how to get one": the checks with a cause above are listed once under it, each
 with its own reason, and the rest are grouped by their reason. When the tenant's licences are not known, the brief

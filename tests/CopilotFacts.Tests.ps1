@@ -50,6 +50,11 @@ Describe 'Copilot readiness gates' {
         @{ Id = 'CP-018'; Status = 'fail' }
     ) { $script:By[$Id].status | Should -Be $Status -Because ($script:By[$Id].reason) }
 
+    It 'names in CP-017''s reason the check that says how to add the baseline, rather than a step of a planning document' {
+        $script:By['CP-017'].reason | Should -Match 'CP-003 says how to add it'
+        $script:By['CP-017'].reason | Should -Not -Match '\(see C3\)'
+    }
+
     It 'names the top-tier site without restricted access control' {
         $script:By['CP-007'].affectedCount | Should -Be 1
         $script:By['CP-007'].affected[0].name | Should -Match 'Board'

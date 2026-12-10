@@ -144,6 +144,13 @@ Describe 'Notes to ourselves' {
         # requirements.json's notes on roles and licences are not held to it yet.
         @($script:ReportText | Where-Object { $_.Where -notlike 'requirements.json *' -and $_.Text -match '(?i)\(verify' } | ForEach-Object { "$($_.Where): $($_.Text)" }) | Should -BeNullOrEmpty
     }
+
+    It 'names no step of a planning document, such as (see C3): a reader outside cannot look it up' {
+        # A short letter-and-number id in brackets is how the planning documents number their steps and findings. A
+        # licence plan written the same way (P1, E5) is a name a reader knows, and is left alone.
+        $internal = '\((see |per )?(?![EPAGF]\d\))[A-Z]{1,2}\d{1,3}\)'
+        @(@($script:CatalogText) + @($script:ReportText) | Where-Object { $_.Text -cmatch $internal } | ForEach-Object { "$($_.Where): $($_.Text)" }) | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Words about money' {

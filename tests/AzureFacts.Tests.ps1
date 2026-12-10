@@ -998,6 +998,7 @@ Describe 'A subscription or a role assignment of a kind the code does not know' 
         $r = (& $script:Judge $f)['AZ-001']
         $r.status | Should -Be 'notEvaluated' -Because 'sub-9 may be in use, and it sits at the root'
         $r.reason | Should -Match "Name of sub-9 \(sub-9\): 'Suspended'"
+        $r.cause | Should -Be 'subscriptionState' -Because 'the AI brief asks the person what the Azure portal shows for it'
         & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $false), (& $script:Sub 'sub-9' 'Suspended' $false))
         (& $script:Judge $f)['AZ-001'].status | Should -Be 'pass' -Because 'sub-9 is not at the root, whatever its state'
         & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $true), (& $script:Sub 'sub-9' 'Suspended' $true))

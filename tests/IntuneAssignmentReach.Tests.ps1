@@ -483,3 +483,45 @@ Describe 'Attack surface reduction rules in warn (EP-008)' {
         @($r.affected.name) | Should -Be @('blockpersistencethroughwmieventsubscription')
     }
 }
+
+Describe 'A setting row that names a platform TenantKeep does not know (EP-009)' {
+    # The settings catalog rows are sorted by platform. A row whose platform matched neither Windows nor macOS (chromeOS
+    # here, a made-up name with no "windows" in it) was dropped, so an exclusion it held was lost and EP-009 passed
+    # without it. A row on a platform Graph does name (androidEnterprise) is a row TenantKeep knows, and leaves the
+    # Windows checks judged.
+    BeforeAll {
+        $script:Exclusion = {
+            param([string] $Platforms)
+            @{
+                '09-intune-config-profiles-settings-catalog' = @([ordered]@{ Id = 'sc-asr'; Name = 'Windows ASR'; Platforms = $Platforms; TemplateFamily = 'endpointSecurityAttackSurfaceReduction'; TemplateDisplayName = 'Attack Surface Reduction Rules'; Assignments = 1; Targets = @('group') })
+                '09-intune-policy-settings'                  = @([ordered]@{ PolicyId = 'sc-asr'; PolicyName = 'Windows ASR'; Platforms = $Platforms; SettingDefinitionId = 'device_vendor_msft_policy_config_defender_attacksurfacereductiononlyexclusions'; Value = 'C:\Tools\legacy.exe' })
+            }
+        }
+    }
+
+    It 'fails on the exclusion when the row says windows10' {
+        (& $script:Judge -Policies (& $script:Each 1) -Extra (& $script:Exclusion 'windows10'))['EP-009'].status | Should -Be 'fail'
+    }
+
+    It 'has no answer, naming the policy and the platform, when the row names one it does not know' {
+        $r = (& $script:Judge -Policies (& $script:Each 1) -Extra (& $script:Exclusion 'chromeOS'))['EP-009']
+        $r.status | Should -Be 'notEvaluated' -Because 'the exclusion may reach Windows devices'
+        $r.reason | Should -Match 'names a platform TenantKeep does not know \(policy and platform: Windows ASR: chromeOS\)'
+    }
+
+    It 'has no answer on unknownFutureValue, which is Graph not naming the platform, and says to collect again' {
+        $r = (& $script:Judge -Policies (& $script:Each 1) -Extra (& $script:Exclusion 'unknownFutureValue'))['EP-009']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'Windows ASR: unknownFutureValue'
+        $r.reason | Should -Match 'collect Intune again'
+    }
+
+    It 'judges the Windows checks beside a row on a platform Graph names: <_>' -ForEach @('androidEnterprise', 'aosp', 'visionOS', 'tvOS') {
+        $extra = & $script:Exclusion 'windows10'
+        $extra['09-intune-config-profiles-settings-catalog'] += [ordered]@{ Id = 'sc-other'; Name = 'Other platform'; Platforms = $_; TemplateFamily = 'none'; TemplateDisplayName = $null; Assignments = 1; Targets = @('group') }
+        $extra['09-intune-policy-settings'] += [ordered]@{ PolicyId = 'sc-other'; PolicyName = 'Other platform'; Platforms = $_; SettingDefinitionId = 'fixture_unrelated_setting'; Value = 'fixture_unrelated_setting_1' }
+        $by = & $script:Judge -Policies (& $script:Each 1) -Extra $extra
+        $by['EP-009'].status | Should -Be 'fail' -Because $by['EP-009'].reason
+        $by['EP-009'].reason | Should -Not -Match 'does not know'
+    }
+}
