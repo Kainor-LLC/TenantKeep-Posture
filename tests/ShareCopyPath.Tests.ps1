@@ -234,6 +234,68 @@ Describe 'Hide-PostureLocalFolder' {
         } | Should -BeExactly $Shown
     }
 
+    It 'writes a path a message names <Why> (M140 R2-3, R1-7)' -ForEach @(
+        @{ Why = 'in quotes, with a space in its folders, by its file name'; Text = "Could not load '/opt/qzv owner/My Scripts/Get Spaced.ps1' today"; Shown = "Could not load 'Get Spaced.ps1' today" }
+        @{ Why = 'in double quotes, on Windows, by its file name'; Text = 'Could not load "C:\qzv owner\Get Spaced.psm1" today'; Shown = 'Could not load "Get Spaced.psm1" today' }
+        @{ Why = 'in quotes under a folder above the run, by that folder and its file name'; Text = "Could not load '/work/tool/qzvowner scripts/Get Spaced.ps1' today"; Shown = "Could not load '<a folder of this machine>/Get Spaced.ps1' today" }
+        @{ Why = 'that is no script, outside the home folder and the run, by its file name'; Text = 'Could not read /opt/qzvowner-data/x.json or C:\qzvowner\y.csv today'; Shown = 'Could not read x.json or y.csv today' }
+        @{ Why = 'that is no script, in quotes with a space, by its file name'; Text = "Could not read '/opt/qzv owner/x y.json' today"; Shown = "Could not read 'x y.json' today" }
+        @{ Why = 'as a Graph path, as it is'; Text = 'GET /v1.0/domains/example.com and /beta/reports/x.csv refused'; Shown = 'GET /v1.0/domains/example.com and /beta/reports/x.csv refused' }
+        @{ Why = 'as a Graph or Azure path in quotes, as it is (M140 R1-3)'; Text = "Read '/v1.0/reports/x.csv' and `"/subscriptions/1/providers/Microsoft.Web/sites/a/web.config`""; Shown = "Read '/v1.0/reports/x.csv' and `"/subscriptions/1/providers/Microsoft.Web/sites/a/web.config`"" }
+        @{ Why = 'after an HTTP verb, with no version, as it is (M140 R1-3)'; Text = 'GET /deviceManagement/configurationPolicies/settings.json and POST /admin/x.json refused'; Shown = 'GET /deviceManagement/configurationPolicies/settings.json and POST /admin/x.json refused' }
+        @{ Why = 'with a web address''s two slashes, as it is (M140 R1-3)'; Text = 'Loaded //cdn.example.test/a/b.json and //cdn.example.test/c/d.ps1'; Shown = 'Loaded //cdn.example.test/a/b.json and //cdn.example.test/c/d.ps1' }
+        @{ Why = 'after an ordinary word that is also an HTTP verb, by its file name (M140 R2-1)'; Text = 'Could not delete /opt/acme-clients/x.json or get C:\acme-clients\y.csv today'; Shown = 'Could not delete x.json or get y.csv today' }
+        @{ Why = 'after put and head in lower case, by its file name (M140 R2-1)'; Text = 'Failed to put /srv/acme-clients/data/z.log; head /srv/acme-clients/a.txt'; Shown = 'Failed to put z.log; head a.txt' }
+        @{ Why = 'on a drive after an HTTP verb, as it is, the drive with it (M140 R2-1)'; Text = 'GET C:\x\y.json refused'; Shown = 'GET C:\x\y.json refused' }
+        @{ Why = 'ending a sentence, by its file name and the full stop (M140 R3-1)'; Text = 'Could not read /opt/qzvowner-data/x.json. Then C:\qzvowner\y.csv.'; Shown = 'Could not read x.json. Then y.csv.' }
+        @{ Why = 'a script under a folder above the run ending a sentence, by that folder and its file name (M140 R4-3)'; Text = 'Read /work/tool/qzvowner/tools/Get-It.ps1. Then'; Shown = 'Read <a folder of this machine>/Get-It.ps1. Then' }
+        @{ Why = 'a script ending a sentence, by its file name and the full stop (M140 R3-1)'; Text = 'Could not run /opt/qzvowner-data/Get-It.ps1. Then stop.'; Shown = 'Could not run Get-It.ps1. Then stop.' }
+        @{ Why = 'with more after its extension, as it is, and by its whole name when that ends in a known kind (M140 R3-1)'; Text = 'Kept /opt/qzvowner-data/x.json.old, /opt/qzvowner-data/x.json-old and /opt/qzvowner-data/x.json.bak'; Shown = 'Kept /opt/qzvowner-data/x.json.old, /opt/qzvowner-data/x.json-old and x.json.bak' }
+        @{ Why = 'straight after a colon, by its file name (M140 R1-6)'; Text = 'path:/opt/qzvowner/secret.json and script:/opt/qzvowner/Get-It.ps1'; Shown = 'path:secret.json and script:Get-It.ps1' }
+        @{ Why = 'on a share, by its file name'; Text = 'Read \\fileserver\qzvowner\x.json today'; Shown = 'Read x.json today' }
+        @{ Why = 'as a web address, as it is'; Text = 'See https://example.test/qzv/x.json and "https://example.test/a b/c.ps1"'; Shown = 'See https://example.test/qzv/x.json and "https://example.test/a b/c.ps1"' }
+        @{ Why = 'under the module, the run or the home folder, by those'; Text = "Read <module>/Private/x.json, '<module>/Private/Get Thing.ps1', /work/tool/-Users-qzvowner-x/g/run-08/x.json and '/home/op/my scripts/x.ps1'"; Shown = "Read <module>/Private/x.json, '<module>/Private/Get Thing.ps1', <run folder>/x.json and '~/my scripts/x.ps1'" }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } {
+            param($T)
+            Mock Get-PostureHomeRoot { '/home/op' }
+            ConvertTo-PostureSupportText -Text $T -RunFolder '/work/tool/-Users-qzvowner-x/g/run-08' -LocalName ([ordered]@{})
+        } | Should -BeExactly $Shown
+    }
+
+    It 'hides a site, a sign-in name and an onmicrosoft.com name whole in the copy made to share, with the tenant''s name Contoso (M140 R5-5)' {
+        $said = 'Site https://contoso.sharepoint.com/sites/Secret-Project/x, user jsmith@contoso.com, tenant contoso.onmicrosoft.com, files https://contoso-my.sharepoint.com/personal/jsmith_contoso_com/Documents/x and GET https://graph.microsoft.com/v1.0/users/jsmith%40contoso.com/messages; Contoso.'
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Said = $said } {
+            param($Said)
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = 'Contoso'; clientName = $null; runHealth = @{ said = $Said }; results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); reason = $Said }) })
+        }
+        foreach ($copy in $made.report['runHealth']['said'], $made.report['results'][0]['reason']) {
+            foreach ($leak in 'contoso', 'Secret-Project', 'jsmith') { $copy | Should -Not -Match $leak -Because "$leak is the tenant's, in: $copy" }
+            $copy | Should -Match '^Site site-\d{3} user user-\d{3}, tenant domain-\d{3}, files site-\d{3} and GET https://graph\.microsoft\.com/v1\.0/users/user-\d{3}/messages; Tenant\.$'
+        }
+    }
+
+    It 'hides a site and an onmicrosoft name of every cloud whole in the copy made to share: <Why> (M140 R2-4)' -ForEach @(
+        @{ Why = 'a SharePoint address of the DoD cloud'; Said = 'Site https://contoso.sharepoint-mil.us/sites/Secret-Project/x refused'; Shown = '^Site site-\d{3} refused$' }
+        @{ Why = 'a 21Vianet name'; Said = 'Tenant fabrikam.partner.onmschina.cn refused'; Shown = '^Tenant domain-\d{3} refused$' }
+        @{ Why = 'a site path with spaces that goes on'; Said = 'Read https://contoso.sharepoint.com/sites/x/Shared Documents/Secret Plan/Q3.docx today'; Shown = '^Read site-\d{3} today$' }
+        @{ Why = 'a last file name with spaces'; Said = 'Read https://contoso.sharepoint.com/sites/x/Shared Documents/Secret Plan.docx today'; Shown = '^Read site-\d{3} today$' }
+        @{ Why = 'an address in quotes, to its closing quote (M140 R3-3)'; Said = 'Read "https://contoso.sharepoint.com/sites/x/Board notes" today'; Shown = '^Read "site-\d{3}" today$' }
+        @{ Why = 'an address in single quotes with an apostrophe in a folder (M140 R4-1)'; Said = "Site 'https://contoso.sharepoint.com/sites/x/Bob's Files/y.docx' refused"; Shown = "^Site 'site-\d{3}' refused$" }
+        @{ Why = 'an address in single quotes with a plural''s apostrophe (M140 R4-1)'; Said = "Site 'https://contoso.sharepoint.com/sites/Directors' Files/y.docx' refused"; Shown = "^Site 'site-\d{3}' refused$" }
+        @{ Why = 'an address in single quotes with an apostrophe in a name (M140 R4-1)'; Said = "Site 'https://contoso.sharepoint.com/sites/O'Brien' refused"; Shown = "^Site 'site-\d{3}' refused$" }
+        @{ Why = 'an address in a JSON string''s escaped quotes, the backslash kept (M140 R4-2)'; Said = 'Site \"https://contoso.sharepoint.com/sites/x\" not found'; Shown = '^Site \\"site-\d{3}\\" not found$' }
+        @{ Why = 'an address in quotes with a space, another address after it (M140 R5-1)'; Said = "Moved 'https://contoso.sharepoint.com/sites/a/Old Plans' https://graph.microsoft.com/v1.0/sites/root done"; Shown = "^Moved 'site-\d{3}' https://graph\.microsoft\.com/v1\.0/sites/root done$" }
+        @{ Why = 'an address in quotes with a space, words with a slash after it (M140 R5-1)'; Said = "Moved 'https://contoso.sharepoint.com/sites/a/Old Plans' to/from the archive"; Shown = "^Moved 'site-\d{3}' to/from the archive$" }
+        @{ Why = 'a page and a picture (M140 R3-4)'; Said = 'Read https://contoso.sharepoint.com/sites/x/SitePages/Board meeting.aspx and https://contoso.sharepoint.com/sites/x/Shared Documents/Team photo.jpeg today'; Shown = '^Read site-\d{3} and site-\d{3} today$' }
+    ) {
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Said = $Said } {
+            param($Said)
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = 'Contoso'; clientName = $null; runHealth = @{ said = $Said }; results = @() })
+        }
+        $made.report['runHealth']['said'] | Should -Match $Shown
+    }
+
     It 'writes the client folder by its placeholder in a block for support, and the folders above it by what they are (M138b R1-2)' {
         $block = InModuleScope TenantKeep.Posture {
             Mock Get-PostureHomeRoot { '/home/op' }

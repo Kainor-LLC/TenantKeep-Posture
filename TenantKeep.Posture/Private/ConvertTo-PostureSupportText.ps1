@@ -3,19 +3,40 @@
 # A script's path, which can name the account in a folder above it: in a line of a stack trace, from the comma to
 # ": line N", spaces and all; and elsewhere, an absolute path (/, a drive or \\server) with no space in it. Not one that
 # starts with ~, <module> or <run folder>, and not a web address; a file address (file:///opt/x.ps1, file:///C:/x.ps1)
-# is one. One under a folder above the run keeps that folder's placeholder and loses the folders between, which can
-# name the account too: in a stack trace whatever they hold, and elsewhere where they hold no space.
+# is one, and so is one straight after a colon (path:/opt/x.ps1). A root of two slashes is a share's (\\server) and
+# never a web address's (//host): a path does not start at the // of https:// or of //cdn.example.test. Nor does
+# one start after a drive letter (C:\x), which belongs to the path. One under a folder above the run keeps that
+# folder's placeholder and loses the folders between, which can name the account too: in a stack trace whatever they
+# hold, and elsewhere where they hold no space.
 $script:PostureScriptAboveRunPattern = [regex]::new('(?m)(?<=\bat [^\r\n]*?, <a folder of this machine>[\\/])[^\r\n]*?[\\/]([^\\/\r\n]+\.ps[md]?1)(?=: line \d+)', 'IgnoreCase, CultureInvariant')
 $script:PostureScriptFramePattern = [regex]::new('(?m)(?<=\bat [^\r\n]*?, )(?:[A-Za-z]:)?[\\/][^\r\n]*?[\\/]([^\\/\r\n]+\.ps[md]?1)(?=: line \d+)', 'IgnoreCase, CultureInvariant')
-$script:PostureScriptAboveRunPathPattern = [regex]::new('(?<=<a folder of this machine>[\\/])(?:[^\s\\/''"<>:|*?]+[\\/]+)+(?=[^\s\\/''"<>:|*?]+\.ps[md]?1(?![\w.-]))', 'IgnoreCase, CultureInvariant')
-$script:PostureScriptPathPattern = [regex]::new('(?:(?<![\w.~<>:/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>:/\\\uE000-\uF8FF-]))(?:[A-Za-z]:)?[\\/]{1,2}(?:[^\s\\/''"<>:|*?]+[\\/]+)+([^\s\\/''"<>:|*?]+\.ps[md]?1)(?![\w.-])', 'IgnoreCase, CultureInvariant')
+$script:PostureScriptAboveRunPathPattern = [regex]::new('(?<=<a folder of this machine>[\\/])(?:[^\s\\/''"<>:|*?]+[\\/]+)+(?=[^\s\\/''"<>:|*?]+\.ps[md]?1(?![\w-]|\.\w))', 'IgnoreCase, CultureInvariant')
+$script:PostureScriptPathPattern = [regex]::new('(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?:[^\s\\/''"<>:|*?]+[\\/]+)+([^\s\\/''"<>:|*?]+\.ps[md]?1)(?![\w-]|\.\w)', 'IgnoreCase, CultureInvariant')
+# The files a path that is no script can end in, which a message names: data, logs, settings, certificates, programs.
+# A closed list, so the last part of a Graph path (/v1.0/domains/example.com) is never taken for a file.
+$script:PostureFileExtension = 'ps[md]?1|json|jsonl|csv|txt|log|xml|html?|md|zip|lic|pem|cer|crt|pfx|key|dll|exe|so|dylib|config|ya?ml|bicep|ini|tmp|bak|part'
+# A path in quotes, spaces and all, whose file is one of those: by its file name, in its quotes. One under a folder
+# above the run keeps that placeholder and loses the folders between.
+$script:PostureQuotedAboveRunPattern = [regex]::new("(?<q>['""])<a folder of this machine>(?<s>[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension))\k<q>", 'IgnoreCase, CultureInvariant')
+$script:PostureQuotedPathPattern = [regex]::new("(?<q>['""])(?:file://(?:/(?=[A-Za-z]:))?)?(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension))\k<q>", 'IgnoreCase, CultureInvariant')
+# Any other absolute path with no space in it whose file is one of those, as the script pattern finds one: by its file
+# name. Not a path whose first folder is an API's (v1.0, beta, subscriptions, providers), in quotes or not, nor one
+# straight after an HTTP verb in capitals (GET /deviceManagement/x.json; "could not delete /opt/x.json" is prose): a
+# Graph or Azure path is what support needs to read.
+# The file name is written alone, as the script rules write one, with no mark for the folders left out.
+$script:PostureFilePathPattern = [regex]::new("(?<!\b(?-i:GET|POST|PATCH|PUT|DELETE|HEAD) )(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^\s\\/'""<>:|*?]+[\\/]+)+([^\s\\/'""<>:|*?]+\.(?:$script:PostureFileExtension))(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
+# The placeholders this text and Hide-PostureLocalFolder write, each held as one character of its own while names are
+# taken out (ConvertTo-PostureSupportText): a name or a local name that is one of their words (name, machine, folder)
+# must not cut into one, in this text or in one taken through a second time. The longest first.
+$script:PosturePlaceholder = @('{tenant}.onmicrosoft.com', '<a folder of this machine>', '<the earlier run''s folder>', '<the profile''s folder>', '<the client folder>', '<run folder>', '<module>', '{resource}', '{command}', '{machine}', '{client}', '{domain}', '{folder}', '{tenant}', '{name}', '{user}', '{site}', '{run}', '{id}', '{ip}')
 
 function ConvertTo-PostureSupportText {
     <#
     .SYNOPSIS
-        Text with the tenant's names taken out, for logs an admin sends to whoever supports the module: the names the
-        caller knows (tenant, client, account) first, then email addresses, onmicrosoft.com names, SharePoint
-        addresses, ids, IP addresses and the home folder.
+        Text with the tenant's names taken out, for logs an admin sends to whoever supports the module: the folders and
+        paths first, then email addresses, onmicrosoft.com names, SharePoint addresses, ids and IP addresses, each whole,
+        then the names the caller knows (account and machine, client, tenant) and the run's evidence holds: a name taken
+        out of an address or an id first would leave the rest of it standing.
     .DESCRIPTION
         A command that collects a run again is written with <run folder> for its folder, whether that is in the text
         or still {run}: whoever supports the module has no use for the path, and it can name the client.
@@ -33,14 +54,19 @@ function ConvertTo-PostureSupportText {
         folder written <the client folder>.
 
         A script outside the module and outside the home folder is written by its file name: in a line of a stack
-        trace (at Get-Thing, /opt/tools/Get-Thing.ps1: line 4), whatever its folder holds, spaces included, and
-        elsewhere where its path has no space in it. A script under the run's folder is written by that folder, one
-        under a folder above it as <a folder of this machine> and its file name in a stack trace, one under the home
-        folder starts with ~, and the module's own with <module>.
+        trace (at Get-Thing, /opt/tools/Get-Thing.ps1: line 4), whatever its folder holds, spaces included; in quotes,
+        spaces included too; and elsewhere where its path has no space in it. A script under the run's folder is written
+        by that folder, one under a folder above it as <a folder of this machine> and its file name, one under the home
+        folder starts with ~, and the module's own with <module>. Any other file outside those folders is written the
+        same way when it ends in a known kind of file (.json, .csv, .log, .txt and the like): /opt/<account>-data/x.json
+        is x.json. A web address stays, and so does a path whose first folder is an API's (/v1.0, /beta,
+        /subscriptions, /providers), which support needs to read; a folder with no file at the end stays too.
 
         The account and the machine this process runs as, and those -LocalName gives (Get-PostureLocalAccountName), are
         taken out where they are whole words, as {user}, {machine} and {domain}: a message can name them outside a
-        path, which the ~ rule does not see.
+        path, which the ~ rule does not see. One that holds a name the caller or the evidence knows goes before the
+        names, so a machine called CONTOSO-PC01 is {machine} and not {name}-PC01; every other goes after them, so a
+        longer name that holds it (Jane Doe Consulting, for an account jane) is taken whole.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -66,8 +92,12 @@ function ConvertTo-PostureSupportText {
         $LocalName = $script:PostureProcessAccountName
     }
     # What is taken out is a character of its own until the end (private use, so no word and no shape), so that nothing
-    # put in is taken for a name: a group called name must not make {name} into {{name}}.
-    $put = [ordered]@{ '{name}' = [string][char]0xE000; '{user}' = [string][char]0xE001; '{site}' = [string][char]0xE002; '{id}' = [string][char]0xE003; '{ip}' = [string][char]0xE004; '{resource}' = [string][char]0xE005; '<run folder>' = [string][char]0xE006; '{tenant}.onmicrosoft.com' = [string][char]0xE007; '{client}' = [string][char]0xE008; '{machine}' = [string][char]0xE009; '{domain}' = [string][char]0xE00A }
+    # put in is taken for a name: a group called name must not make {name} into {{name}}. So is every placeholder the
+    # text already holds (a text taken through twice, or one Hide-PostureLocalFolder wrote), from the moment the paths
+    # are done with: a local name machine must not cut into <a folder of this machine> or {machine}.
+    $put = [ordered]@{}
+    $at = 0xE000
+    foreach ($p in $script:PosturePlaceholder) { $put[$p] = [string][char]$at; $at++ }
     # Before the names, which would change a folder that holds one.
     $t = (ConvertTo-PostureUnresolvedCommand -Text $Text -As '<run folder>').Replace('<run folder>', $put['<run folder>'])
     # Before the ~ rule, which would leave a run under the home folder no longer found by its whole path.
@@ -79,35 +109,180 @@ function ConvertTo-PostureSupportText {
     $t = $script:PostureScriptFramePattern.Replace($t, '$1')
     $t = $script:PostureScriptAboveRunPathPattern.Replace($t, '')
     $t = $script:PostureScriptPathPattern.Replace($t, '$1')
+    # A path in quotes, a space in it or not, and any other file outside the home folder, the run and the module: by its
+    # file name too. Its folders can name the account (/opt/<account>-data/x.json), and support needs the file only.
+    $t = $script:PostureQuotedAboveRunPattern.Replace($t, '${q}<a folder of this machine>${s}${f}${q}')
+    $t = $script:PostureQuotedPathPattern.Replace($t, '${q}${f}${q}')
+    $t = $script:PostureFilePathPattern.Replace($t, '$1')
+    foreach ($p in $script:PosturePlaceholder) { $t = $t.Replace($p, $put[$p]) }
+    # Every address next (a sign-in name, a SharePoint address, an onmicrosoft.com name), before any name: with a name
+    # taken out first, https://contoso.sharepoint.com/sites/x would no longer be found as a site and would keep its
+    # path, and jsmith@contoso.com would keep jsmith. A sign-in name in a Graph address can have its @ written %40.
+    $t = $t -replace '[A-Za-z0-9._%+''#-]{1,128}(?:@|%40)[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}', $put['{user}']
+    # A SharePoint address in every cloud (sharepoint.com, -df, -mil.us, .us, .cn, .de). One that opens straight after
+    # a quote runs to the closing quote, spaces and all: not to an apostrophe inside it (Bob's Files, Directors' Files,
+    # O'Brien), which a letter or a further part of the path follows, and leaving the backslash of a JSON string's \". Elsewhere it runs to its end: %20 and all, a part after a space
+    # that goes on with a slash (/Shared Documents/Plan), Shared Documents at its end, and a last file name of up to five
+    # words that ends in a document's extension (/Secret Plan.docx): words with no slash and no such extension after
+    # them are prose and stay.
+    $t = [regex]::Replace($t, '(?<q>[''"`])(?<p>(?:https?://)?)(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<q>(?![\p{L}\p{N}]| [^"\s<>\\/]+/))|(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<q>))', "`${q}`${p}$($put['{site}'])")
+    $t = $t -replace "(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:$script:PostureSiteRest)?", $put['{site}']
+    $t = $t -replace '(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}(?:\.mail)?\.onmicrosoft\.com', $put['{tenant}.onmicrosoft.com']
+    # The sovereign clouds' names keep their cloud: contoso.onmicrosoft.us is {tenant}.onmicrosoft.us.
+    $t = $t -replace '(?<![A-Za-z0-9.-])[A-Za-z0-9-]{1,63}(?=(?:\.mail)?\.onmicrosoft\.(?:us|de|cn)(?![A-Za-z0-9-])|\.partner\.onmschina\.cn(?![A-Za-z0-9-]))', $put['{tenant}']
+    # Ids and IP addresses before any name too, so a name equal to a part of one (Cafe in 11111111-2222-cafe-...,
+    # 42 in 10.42.30.101) cannot break it. An IP address is written {ip} at once. An id is held as a token of its own;
+    # one in an Azure path (/subscriptions/..., /providers/...) is given back before the names of the run's evidence
+    # (-Index), which find an Azure resource id whole, its subscription's id in it, and every other is written {id}
+    # then. Microsoft's first-party app and resource ids say which service answered and stay; the rest name the
+    # tenant's objects.
+    $keep = '00000003-0000-0000-c000-000000000000|00000003-0000-0ff1-ce00-000000000000|00000002-0000-0ff1-ce00-000000000000|48ac35b8-9aa8-4d74-927d-1f4a14a0b239|797f4846-ba00-4fd7-ba43-dac1f8f63013|fb78d390-0c51-40cd-8e17-fdbfab77341b|00000000-0000-0000-0000-000000000000'
+    $guid = '[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}'
+    $heldId = [System.Collections.Generic.List[string]]::new()
+    $t = [regex]::Replace($t, $guid, [System.Text.RegularExpressions.MatchEvaluator] { param($m) if ($m.Value -match "^($keep)$") { $m.Value } else { ConvertTo-PostureHeldToken -Lead 0xE0FF -Held $heldId -Value $m.Value } })
+    $t = $t -replace '(?<![\d.])(\d{1,3}\.){3}\d{1,3}(?![\d.])', $put['{ip}']
+    # The account and the machine. One that holds a name the caller or the evidence knows, as a whole word, goes before
+    # the names: a machine called CONTOSO-PC01 is {machine}, where Contoso taken out first would leave {name}-PC01. Every
+    # other goes after them, so a longer name that holds it (Jane Doe Consulting, for an account jane) is taken whole.
+    # A longer name that holds one of the first kind (a device CONTOSO-PC01 Finance Kiosk) is held while they go, and
+    # an evidence name of that kind until the names of the evidence are looked for. Worked out once for the same names
+    # (Get-PostureEarlyLocalName): Export-PostureDiagnostics asks for every field of every log.
+    $localNames = @($LocalName.get_Keys() | Sort-Object { - ([string]$_).Length })
+    $known = @($Name | Where-Object { $_ -and $_.Length -ge 2 } | Select-Object -Unique)
+    $plan = Get-PostureEarlyLocalName -LocalName $localNames -Name $known -Index $Index
+    $heldName = [System.Collections.Generic.List[string]]::new()
+    foreach ($h in $plan.holdName) { $t = $h.pattern.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] { param($m) ConvertTo-PostureHeldToken -Lead 0xE0FD -Held $heldName -Value $m.Value }) }
+    foreach ($h in $plan.holdIndex) { $t = $h.pattern.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] { param($m) ConvertTo-PostureHeldToken -Lead 0xE0FC -Held $heldName -Value $m.Value }) }
+    foreach ($n in $plan.early) { $t = [regex]::Replace($t, "(?<![\p{L}\p{N}])$([regex]::Escape([string]$n))(?![\p{L}\p{N}])", $put[[string]$LocalName[$n]], 'IgnoreCase') }
+    $t = ConvertFrom-PostureHeldToken -Text $t -Lead 0xE0FD -Held $heldName
     # The client folder, as a part of a path and nowhere else: its name can be an ordinary word.
     if ($Folder) { $t = [regex]::Replace($t, "(?<=[\\/])$([regex]::Escape($Folder))(?=[\\/'`"\s]|$)", $put['{client}'], 'IgnoreCase') }
     # Unique first, then longest first: -Unique on a length key would drop a different name of the same length. Whole
     # words: a client called client is not in clients.
-    foreach ($n in @($Name | Where-Object { $_ -and $_.Length -ge 2 } | Select-Object -Unique | Sort-Object { - $_.Length })) { $t = [regex]::Replace($t, "(?<![\p{L}\p{N}])$([regex]::Escape($n))(?![\p{L}\p{N}])", $put['{name}'], 'IgnoreCase') }
+    foreach ($n in @($known | Sort-Object { - $_.Length })) { $t = [regex]::Replace($t, "(?<![\p{L}\p{N}])$([regex]::Escape($n))(?![\p{L}\p{N}])", $put['{name}'], 'IgnoreCase') }
+    $t = ConvertFrom-PostureHeldToken -Text $t -Lead 0xE0FC -Held $heldName
+    # The ids given back where they are part of an Azure path, for the names of the run's evidence to find it whole;
+    # every other written {id} now, so that no name inside one can cut it.
+    $t = ConvertFrom-PostureHeldToken -Text $t -Lead 0xE0FF -Held $heldId -Otherwise $put['{id}'] -KeepWhere '(?i)/(?:subscriptions|providers)/'
     if ($Index) {
-        # Every name in the run's evidence. What the rules below find by its shape is left to them, so a sign-in name
-        # is a {user} as before and an id of Microsoft's stays.
+        # Every name in the run's evidence. What the address rules above found is a placeholder already; a shape they
+        # do not take (a security id, an Azure path) is written here, and one they leave on purpose (an id of
+        # Microsoft's) stays.
         $t = Hide-PostureName -Text $t -Index $Index -Pattern $script:PostureShapePattern -Replace {
             param([string] $Value, [string] $Kind)
             if ($Kind -eq 'keep') { return $Value }
             if ($Kind -eq 'resource' -and $Value.StartsWith('/')) { return $put['{resource}'] }
-            if ($Value -match '@' -and $Kind -eq 'user') { return $put['{user}'] }
+            if ($Value -match '@|%40' -and $Kind -eq 'user') { return $put['{user}'] }
             if ($Kind -in 'site', 'domain', 'id', 'sid', 'ip' -and $script:PostureShapePattern.IsMatch($Value)) { return $(if ($Kind -eq 'sid') { $put['{id}'] } else { $Value }) }
             return $put['{name}']
         }
     }
-    $t = $t -replace '[A-Za-z0-9._%+''#-]{1,128}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}', $put['{user}']
-    $t = $t -replace '(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}(-my|-admin)?\.sharepoint\.(com|us|cn|de)[^\s"''<>]*', $put['{site}']
-    $t = $t -replace '(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.onmicrosoft\.com', $put['{tenant}.onmicrosoft.com']
-    # Microsoft's first-party app and resource ids say which service answered; the rest name the tenant's objects.
-    $keep = '00000003-0000-0000-c000-000000000000|00000003-0000-0ff1-ce00-000000000000|00000002-0000-0ff1-ce00-000000000000|48ac35b8-9aa8-4d74-927d-1f4a14a0b239|797f4846-ba00-4fd7-ba43-dac1f8f63013|fb78d390-0c51-40cd-8e17-fdbfab77341b|00000000-0000-0000-0000-000000000000'
-    $t = [regex]::Replace($t, '[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}', [System.Text.RegularExpressions.MatchEvaluator] { param($m) if ($m.Value -match "^($keep)$") { $m.Value } else { $put['{id}'] } })
-    $t = $t -replace '(?<![\d.])(\d{1,3}\.){3}\d{1,3}(?![\d.])', $put['{ip}']
-    # The account and the machine last, after the paths and the address rules: an address that holds one (jsmith@...,
-    # contoso.sharepoint.com) is found whole first, which it no longer would be with a placeholder in it.
-    foreach ($n in @($LocalName.get_Keys() | Sort-Object { - ([string]$_).Length })) { $t = [regex]::Replace($t, "(?<![\p{L}\p{N}])$([regex]::Escape([string]$n))(?![\p{L}\p{N}])", $put[[string]$LocalName[$n]], 'IgnoreCase') }
+    $t = [regex]::Replace($t, $guid, [System.Text.RegularExpressions.MatchEvaluator] { param($m) if ($m.Value -match "^($keep)$") { $m.Value } else { $put['{id}'] } })
+    # The account and the machine, every one now: after the names, as said above.
+    foreach ($n in $localNames) { $t = [regex]::Replace($t, "(?<![\p{L}\p{N}])$([regex]::Escape([string]$n))(?![\p{L}\p{N}])", $put[[string]$LocalName[$n]], 'IgnoreCase') }
     foreach ($k in $put.get_Keys()) { $t = $t.Replace($put[$k], $k) }
     return $t
+}
+
+# What a SharePoint address runs on with after its host, in the support text (ConvertTo-PostureSupportText): to the
+# next space, quote or angle bracket, %20 and all; then a part after a space that goes on with a slash
+# (/Shared Documents/Plan), Shared Documents at its end, or a last file name of up to five words that ends in a
+# document's extension (/Secret Plan.docx). Words with neither after them are prose and stay.
+$script:PostureSiteRest = '[^\s"''<>]*(?:(?<=/Shared) Documents(?![\p{L}\p{N}])[^\s"''<>]*| [^\s"''<>/]+/[^\s"''<>]*| (?:[^\s"''<>/]+ ){0,4}[^\s"''<>/]+\.(?:docx?|docm|xlsx?|xlsm|pptx?|pptm|pdf|txt|csv|one|vsdx|msg|md|zip|json|aspx|png|jpe?g|mp4)(?![\p{L}\p{N}]))*'
+# The plan Get-PostureEarlyLocalName last made, with the names it was made for.
+$script:PostureEarlyLocalCache = $null
+
+function ConvertTo-PostureHeldToken {
+    <#
+    .SYNOPSIS
+        A token of three private-use characters that holds a value's place in a text while names are taken out: -Lead,
+        then the value's number in -Held in two characters of U+E100 to U+F0FF. The value is added to -Held.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [int] $Lead, [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.List[string]] $Held, [Parameter(Mandatory)] [string] $Value)
+
+    $n = $Held.Count
+    $Held.Add($Value)
+    return "$([char]$Lead)$([char](0xE100 + [int][Math]::Floor($n / 4096)))$([char](0xE100 + ($n % 4096)))"
+}
+
+function ConvertFrom-PostureHeldToken {
+    <#
+    .SYNOPSIS
+        A text with the tokens ConvertTo-PostureHeldToken made for -Lead given back their values. With -Otherwise, a
+        token whose path (from the last space or quote before it) does not match -KeepWhere is written -Otherwise
+        instead. Characters of the same shape that are no token of -Held (a text that held them already) stay.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Text,
+        [Parameter(Mandatory)] [int] $Lead,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.Generic.List[string]] $Held,
+        [string] $Otherwise,
+        [string] $KeepWhere
+    )
+
+    if ($Held.Count -eq 0 -or $Text.IndexOf([char]$Lead) -lt 0) { return $Text }
+    return [regex]::Replace($Text, "$([regex]::Escape([string][char]$Lead))([\uE100-\uF0FF])([\uE100-\uF0FF])", [System.Text.RegularExpressions.MatchEvaluator] {
+            param($m)
+            $n = ([int]$m.Groups[1].Value[0] - 0xE100) * 4096 + ([int]$m.Groups[2].Value[0] - 0xE100)
+            if ($n -ge $Held.Count) { return $m.Value }
+            if ($Otherwise) {
+                $from = $Text.LastIndexOfAny([char[]]" `t`r`n'`"", [Math]::Max(0, $m.Index - 1)) + 1
+                if ($m.Index -eq 0) { $from = 0 }
+                if (-not ($KeepWhere -and $Text.Substring($from, $m.Index - $from) -match $KeepWhere)) { return $Otherwise }
+            }
+            return $Held[$n]
+        })
+}
+
+function Get-PostureEarlyLocalName {
+    <#
+    .SYNOPSIS
+        Which of the account and machine names ConvertTo-PostureSupportText takes out before the tenant's names (those
+        that hold one of -Name, or a name of -Index, as a whole word and are longer than it), and the longer names that
+        hold one of those, which are held while they go: holdName from -Name, holdIndex from -Index, each with the
+        pattern that finds it. Made once for the same names and index, since a log is taken through field by field.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [AllowEmptyCollection()] [string[]] $LocalName = @(),
+        [AllowEmptyCollection()] [string[]] $Name = @(),
+        [hashtable] $Index
+    )
+
+    # The same names, and the same index object: a hash of the index could repeat for another.
+    $key = "$($LocalName -join "`0")`u{1}$($Name -join "`0")"
+    $cache = $script:PostureEarlyLocalCache
+    if ($null -ne $cache -and $cache.key -ceq $key -and [object]::ReferenceEquals($cache.index, $Index)) { return $cache.plan }
+    $word = { param([string] $Of) "(?<![\p{L}\p{N}])$([regex]::Escape($Of))(?![\p{L}\p{N}])" }
+    $mark = [string][char]0xE0FE
+    $early = @(foreach ($l in @($LocalName | Where-Object { $_ })) {
+            $hit = $false
+            foreach ($k in $Name) { if ($k.Length -lt $l.Length -and [regex]::IsMatch($l, (& $word $k), 'IgnoreCase')) { $hit = $true; break } }
+            if (-not $hit -and $Index) { $h = Hide-PostureName -Text $l -Index $Index -Replace { $mark }; if ($h -cne (ConvertTo-PostureComposed $l) -and $h -cne $mark) { $hit = $true } }
+            if ($hit) { $l }
+        })
+    $holding = {
+        param([string[]] $Of)
+        $found = @(foreach ($n in @($Of | Where-Object { $_ })) {
+                foreach ($e in $early) {
+                    if ($n.Length -gt $e.Length -and [regex]::IsMatch($n, (& $word $e), 'IgnoreCase')) {
+                        @{ name = $n; pattern = [regex]::new("(?<![\p{L}\p{N}])$(([regex]::Escape($n)) -replace '\\ ', '\s+')(?![\p{L}\p{N}])", 'IgnoreCase, CultureInvariant') }
+                        break
+                    }
+                }
+            })
+        $found | Sort-Object { - $_.name.Length }
+    }
+    $indexNames = @()
+    if ($Index -and $early.Count) { $indexNames = @(@(foreach ($l in $Index.byWord.get_Values()) { foreach ($e in $l) { [string]$e.name } }) + @(foreach ($e in $Index.symbol) { [string]$e.name }) | Select-Object -Unique | Where-Object { $_ -notin $Name }) }
+    $plan = @{ early = $early; holdName = @(& $holding $Name); holdIndex = @(& $holding $indexNames) }
+    $script:PostureEarlyLocalCache = @{ key = $key; index = $Index; plan = $plan }
+    return $plan
 }
 
 function ConvertTo-PostureSupportLog {
@@ -252,19 +427,64 @@ function Hide-PostureRunAndClientFolder {
 }
 
 # Account, machine and domain names that are ordinary words or built in, never taken for this machine's own
-# (Get-PostureLocalAccountName): taken out everywhere, they would take the word with them (Connect-AzureAD).
-$script:PostureOrdinaryAccountName = @('admin', 'administrator', 'administrators', 'user', 'users', 'root', 'runner', 'system', 'local', 'localhost', 'guest', 'default', 'server', 'host', 'build', 'agent', 'AzureAD', 'WORKGROUP', 'NT AUTHORITY', 'NT SERVICE', 'BUILTIN', 'NETWORK SERVICE', 'LOCAL SERVICE', 'Window Manager', 'Font Driver Host', 'IIS APPPOOL', 'MicrosoftAccount')
+# (Get-PostureLocalAccountName): taken out everywhere, they would take the word with them (Connect-AzureAD). The words
+# of the placeholders too (a machine called machine would make <a folder of this machine> of {machine}), and the
+# products the text names (a machine called EXCHANGE would take Exchange out of every message).
+$script:PostureOrdinaryAccountName = @('admin', 'administrator', 'administrators', 'user', 'users', 'root', 'runner', 'system', 'local', 'localhost', 'guest', 'default', 'server', 'host', 'build', 'agent', 'AzureAD', 'WORKGROUP', 'NT AUTHORITY', 'NT SERVICE', 'BUILTIN', 'NETWORK SERVICE', 'LOCAL SERVICE', 'Window Manager', 'Font Driver Host', 'IIS APPPOOL', 'MicrosoftAccount',
+    'machine', 'domain', 'site', 'name', 'tenant', 'client', 'command', 'resource', 'folder', 'module', 'run', 'id', 'ip',
+    'Exchange', 'Azure', 'Graph', 'Teams', 'SharePoint', 'Intune', 'Defender', 'Entra')
 # This process's own names, read once (ConvertTo-PostureSupportText).
 $script:PostureProcessAccountName = $null
+# The Mac's own names (scutil), read once (Get-PostureMacMachineName). $null until read.
+$script:PostureMacMachineName = $null
+# A transcript's header: from "PowerShell transcript start" to the line of asterisks after the header's own tail, its
+# Process ID line, the PSVersion line after it and the name: value lines that follow. A command (Host Application) that
+# holds a line of asterisks or a Process ID line of its own does not end it early. A header with no such tail ends at
+# its first line of asterisks, as before. Never past the start of the next header.
+$script:PostureTranscriptHeaderPattern = [regex]::new('(?ms)^(?:Windows )?PowerShell transcript start\r?$(?:(?:(?!^(?:Windows )?PowerShell transcript start\r?$).)*?^Process ID:[^\r\n]*\r?\nPSVersion:[^\r\n]*\r?\n(?:[A-Za-z][\w ]*:[^\r\n]*\r?\n)*(?=\*{10,})|.*?^(?=\*{10,}))\*{10,}', 'CultureInvariant')
+
+function Get-PostureMacMachineName {
+    <#
+    .SYNOPSIS
+        The Mac's own names for itself, which a text made to leave it can hold beside the host name .NET gives:
+        LocalHostName (Janes-MacBook-Pro) and ComputerName (Jane's MacBook Pro), from scutil. Read once; empty on
+        another system, where scutil is not there, or where it gives no value.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param()
+
+    if ($null -ne $script:PostureMacMachineName) { return $script:PostureMacMachineName }
+    $found = [ordered]@{}
+    $scutil = $(if ($IsMacOS) { Get-Command -Name scutil -CommandType Application -ErrorAction Ignore | Select-Object -First 1 })
+    if ($scutil) {
+        foreach ($key in 'LocalHostName', 'ComputerName') {
+            try {
+                $value = @(& $scutil.Source --get $key 2>$null)[0]
+                if ($LASTEXITCODE -eq 0 -and $value -and ([string]$value).Trim()) { $found[$key] = ([string]$value).Trim() }
+            }
+            catch { Write-Verbose "scutil --get $key gave nothing: $($_.Exception.Message)" }
+        }
+    }
+    $script:PostureMacMachineName = $found
+    return $found
+}
 
 function Get-PostureLocalAccountName {
     <#
     .SYNOPSIS
         The account and machine names of this machine that a text made to leave it can hold, each with what it is
         written as: {user} for an account, {machine} for the computer, {domain} for the domain or computer before an
-        account's backslash. From each header of -Transcript (Username, RunAs User, Machine) and from this process
-        (its user name, machine name and user domain). A name shorter than three characters, or an ordinary or built-in
-        word ($script:PostureOrdinaryAccountName), is left out.
+        account's backslash. From each header of -Transcript (Username, RunAs User, Machine), from this process (its user
+        name, machine name and user domain) and on a Mac from scutil (Get-PostureMacMachineName). A name shorter than
+        three characters, an ordinary or built-in word ($script:PostureOrdinaryAccountName), or a value that starts with
+        { (a header already written as placeholders) is left out.
+    .DESCRIPTION
+        A Mac's computer name is a phrase (Jane's MacBook Pro): it is taken whole as {machine}, with either apostrophe,
+        since macOS writes a curly one and a person typing it a straight one. Its owner's part is taken only in the
+        possessive (Jane's, as {user}), which is how a device name says it (Jane's iPhone): the first name on its own
+        is often an ordinary word (Will, Mark, Grant) and would take that word out of every message, and the account's
+        own name, which usually holds it, is taken already.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -274,7 +494,7 @@ function Get-PostureLocalAccountName {
     $add = {
         param([string] $Value, [string] $As)
         $v = ([string]$Value).Trim()
-        if ($v.Length -lt 3 -or $v -in $script:PostureOrdinaryAccountName) { return }
+        if ($v.Length -lt 3 -or $v.StartsWith('{') -or $v -in $script:PostureOrdinaryAccountName) { return }
         foreach ($k in @($found.get_Keys())) { if ([string]::Equals($k, $v, [System.StringComparison]::OrdinalIgnoreCase)) { return } }
         $found[$v] = $As
     }
@@ -284,7 +504,7 @@ function Get-PostureLocalAccountName {
         if ($at -ge 0) { & $add $Value.Substring($at + 1) '{user}'; & $add $Value.Substring(0, $at) '{domain}' } else { & $add $Value '{user}' }
     }
     if ($Transcript) {
-        foreach ($h in [regex]::Matches($Transcript, '(?ms)^(?:Windows )?PowerShell transcript start\r?$.*?^\*{10,}')) {
+        foreach ($h in $script:PostureTranscriptHeaderPattern.Matches($Transcript)) {
             # The machine first, so that a computer name before an account's backslash is written {machine}.
             foreach ($m in [regex]::Matches($h.Value, '(?m)^Machine:[ \t]*([^\r\n]*)')) { & $add ($m.Groups[1].Value -replace '\s*\(.*$', '') '{machine}' }
             foreach ($m in [regex]::Matches($h.Value, '(?m)^(?:Username|RunAs User):[ \t]*([^\r\n]*)')) { & $account $m.Groups[1].Value.Trim() }
@@ -293,6 +513,15 @@ function Get-PostureLocalAccountName {
     & $add ([System.Environment]::MachineName) '{machine}'
     & $add ([System.Environment]::UserName) '{user}'
     & $add ([System.Environment]::UserDomainName) '{domain}'
+    $mac = Get-PostureMacMachineName
+    if ($mac.Contains('LocalHostName')) { & $add $mac['LocalHostName'] '{machine}' }
+    if ($mac.Contains('ComputerName')) {
+        $computer = [string]$mac['ComputerName']
+        foreach ($spelled in @($computer, $computer.Replace([char]0x2019, "'"), $computer.Replace("'", [char]0x2019))) { & $add $spelled '{machine}' }
+        # The owner's part, in the possessive only (see the description).
+        $owner = [regex]::Match($computer, '^(?<who>[\p{L}\p{N}][\p{L}\p{N}.-]*)[''\u2019]s\s')
+        if ($owner.Success) { foreach ($mark in "'", [char]0x2019) { & $add "$($owner.Groups['who'].Value)$($mark)s" '{user}' } }
+    }
     return $found
 }
 
@@ -307,9 +536,12 @@ function Hide-PostureTranscriptHeader {
         time, the versions, the OS) stay as they are.
     .DESCRIPTION
         A header is what Start-Transcript writes after the line "PowerShell transcript start" (or "Windows PowerShell
-        transcript start"), up to its next line of asterisks; a transcript appended to holds one for each start. Host
-        Application runs up to the line "Process ID:", since a command given over several lines is written whole, or to
-        the end of its line when there is no such line. The header names are Start-Transcript's own in PowerShell 7
+        transcript start"), up to the line of asterisks after its own tail (Process ID, then PSVersion and the other
+        name: value lines), so a command that holds a line of asterisks does not end it; a header with no such tail ends
+        at its next line of asterisks. A transcript appended to holds one for each start. Host Application runs up to
+        the header's last "Process ID:" line, since a command given over several lines is written whole and can hold a
+        line of that name, or to the end of its line when there is no such line. A command that holds the whole tail
+        (a Process ID line, a PSVersion line and a line of asterisks after them) still ends the header early. The header names are Start-Transcript's own in PowerShell 7
         (Windows PowerShell 5.1 writes the same names (verify)).
 
         A name shorter than three characters, or an ordinary or built-in word ($script:PostureOrdinaryAccountName), is
@@ -326,9 +558,10 @@ function Hide-PostureTranscriptHeader {
     $names = Get-PostureLocalAccountName -Transcript $Text
     $as = @{ 'Username' = '{user}'; 'RunAs User' = '{user}'; 'Machine' = '{machine}'; 'Host Application' = '{command}'; 'Configuration Name' = '{name}' }
     $line = [regex]::new('(?m)^(Username|RunAs User|Machine|Configuration Name):[ \t]*([^\r\n]*)')
-    # Up to the newline before Process ID when the header has one, else to the end of the line.
-    $command = [regex]::new('(?ms)^Host Application:[ \t]*(?:\S.*?(?=\r?\nProcess ID:)|[^\r\n]*\S[^\r\n]*)')
-    $said = [regex]::Replace($Text, '(?ms)^(?:Windows )?PowerShell transcript start\r?$.*?^\*{10,}', [System.Text.RegularExpressions.MatchEvaluator] {
+    # Up to the newline before the header's last Process ID line when it has one (a command can hold a line of its own
+    # that starts Process ID:), else to the end of the line.
+    $command = [regex]::new('(?ms)^Host Application:[ \t]*(?:\S.*(?=\r?\nProcess ID:)|[^\r\n]*\S[^\r\n]*)')
+    $said = $script:PostureTranscriptHeaderPattern.Replace($Text, [System.Text.RegularExpressions.MatchEvaluator] {
             param($header)
             $h = $command.Replace($header.Value, 'Host Application: {command}')
             $line.Replace($h, [System.Text.RegularExpressions.MatchEvaluator] {

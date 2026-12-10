@@ -244,6 +244,192 @@ Describe 'Export-PostureDiagnostics' {
         InModuleScope TenantKeep.Posture { ConvertTo-PostureSupportText -Text 'PS /Users/made-up> /tmp/run' } | Should -Be 'PS /Users/made-up> /tmp/run'
     }
 
+    It 'finds an address whole before the tenant''s name can cut into it: <Why> (M140 R5-5)' -ForEach @(
+        @{ Why = 'a site''s address'; Text = 'Site https://contoso.sharepoint.com/sites/Secret-Project/x refused'; Shown = 'Site https://{site} refused' }
+        @{ Why = 'a sign-in name'; Text = 'User jsmith@contoso.com refused'; Shown = 'User {user} refused' }
+        @{ Why = 'an onmicrosoft.com name'; Text = 'Tenant contoso.onmicrosoft.com refused'; Shown = 'Tenant {tenant}.onmicrosoft.com refused' }
+        @{ Why = 'a mail onmicrosoft.com name'; Text = 'Routing contoso.mail.onmicrosoft.com refused'; Shown = 'Routing {tenant}.onmicrosoft.com refused' }
+        @{ Why = 'a personal site''s address'; Text = 'Files https://contoso-my.sharepoint.com/personal/jsmith_contoso_com/Documents/x refused'; Shown = 'Files https://{site} refused' }
+        @{ Why = 'a Graph address holding a sign-in name'; Text = 'GET https://graph.microsoft.com/v1.0/users/jsmith@contoso.com/messages refused'; Shown = 'GET https://graph.microsoft.com/v1.0/users/{user}/messages refused' }
+        @{ Why = 'a Graph address holding a sign-in name with its @ encoded'; Text = 'GET https://graph.microsoft.com/v1.0/users/jsmith%40contoso.com/messages refused'; Shown = 'GET https://graph.microsoft.com/v1.0/users/{user}/messages refused' }
+        @{ Why = 'the name on its own, which is still hidden'; Text = 'Contoso refused, and CONTOSO too'; Shown = '{name} refused, and {name} too' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } {
+            param($T)
+            ConvertTo-PostureSupportText -Text $T -Name 'Contoso' -LocalName ([ordered]@{})
+        } | Should -BeExactly $Shown
+    }
+
+    It 'takes a machine whose name holds the tenant''s name whole, before the tenant''s name cuts it (M140 R5-3)' {
+        InModuleScope TenantKeep.Posture {
+            ConvertTo-PostureSupportText -Text 'Run on CONTOSO-PC01 (CONTOSO-PC01.contoso.local) for Contoso by jsmith@contoso.com' -Name 'Contoso' -LocalName ([ordered]@{ 'CONTOSO-PC01' = '{machine}'; jsmith = '{user}' })
+        } | Should -BeExactly 'Run on {machine} ({machine}.{name}.local) for {name} by {user}'
+    }
+
+    It 'takes a longer name that holds the account or the machine whole: <Why> (M140 R1-1)' -ForEach @(
+        @{ Why = 'a tenant name holding the account'; Text = 'Run for Jane Doe Consulting failed'; Names = @('Jane Doe Consulting'); Evidence = @(); Local = @{ jane = '{user}' }; Shown = 'Run for {name} failed' }
+        @{ Why = 'a tenant name holding the account, last'; Text = 'Run for Smith Dental Group failed'; Names = @('Smith Dental Group'); Evidence = @(); Local = @{ smith = '{user}' }; Shown = 'Run for {name} failed' }
+        @{ Why = 'names of the evidence holding the account'; Text = 'Policy for Jane Doe refused; group Jane Doe Admins'; Names = @(); Evidence = @('Jane Doe', 'Jane Doe Admins'); Local = @{ jane = '{user}' }; Shown = 'Policy for {name} refused; group {name}' }
+        @{ Why = 'a device of the evidence holding the machine'; Text = 'Device LAPTOP-QZV Finance Kiosk is not compliant, on LAPTOP-QZV'; Names = @(); Evidence = @('LAPTOP-QZV Finance Kiosk'); Local = @{ 'LAPTOP-QZV' = '{machine}' }; Shown = 'Device {name} is not compliant, on {machine}' }
+        @{ Why = 'a device of the evidence holding a machine that holds the tenant''s name (M140 R2-2)'; Text = 'Device CONTOSO-PC01 Finance Kiosk is not compliant, on CONTOSO-PC01'; Names = @('Contoso'); Evidence = @('CONTOSO-PC01 Finance Kiosk'); Local = @{ 'CONTOSO-PC01' = '{machine}' }; Shown = 'Device {name} is not compliant, on {machine}' }
+        @{ Why = 'a tenant name holding a machine that holds another of its names (M140 R2-2)'; Text = 'Run for Contoso Labs CONTOSO-PC01 Group on CONTOSO-PC01'; Names = @('Contoso', 'Contoso Labs CONTOSO-PC01 Group'); Evidence = @(); Local = @{ 'CONTOSO-PC01' = '{machine}' }; Shown = 'Run for {name} on {machine}' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ T = $Text; N = $Names; E = $Evidence; L = $Local } {
+            param($T, $N, $E, $L)
+            $index = $null
+            if ($E.Count) { $d = [System.Collections.Generic.Dictionary[string, string]]::new(); foreach ($x in $E) { $d[$x] = 'object' }; $index = New-PostureNameIndex -Name $d }
+            $local = [ordered]@{}; foreach ($k in $L.get_Keys()) { $local[$k] = $L[$k] }
+            ConvertTo-PostureSupportText -Text $T -Name $N -Index $index -LocalName $local
+        } | Should -BeExactly $Shown
+    }
+
+    It 'keeps an id and an IP address whole when a name or a local name is a part of one (M140 R1-2)' {
+        $said = InModuleScope TenantKeep.Posture {
+            @(
+                ConvertTo-PostureSupportText -Text 'Object 11111111-2222-abba-4444-555555555555 from 10.20.30.101' -LocalName ([ordered]@{ abba = '{user}'; '101' = '{machine}' })
+                ConvertTo-PostureSupportText -Text 'Object 11111111-2222-cafe-4444-555555555555 from 10.42.30.101, for Cafe' -Name 'Cafe', '42' -LocalName ([ordered]@{})
+            )
+        }
+        $said[0] | Should -BeExactly 'Object {id} from {ip}'
+        $said[1] | Should -BeExactly 'Object {id} from {ip}, for {name}'
+    }
+
+    It 'writes an id that is no part of an Azure path {id} before the names of the evidence can cut it (M140 R2-5)' {
+        $said = InModuleScope TenantKeep.Posture {
+            $d = [System.Collections.Generic.Dictionary[string, string]]::new(); $d['cafe'] = 'object'
+            $index = New-PostureNameIndex -Name $d
+            @(
+                ConvertTo-PostureSupportText -Text 'Object a3fa85f6-5717-cafe-b3fc-2c963f66afa6 and cafe' -Index $index -LocalName ([ordered]@{})
+                # A hex digit next to it, so the shape the evidence's names are searched beside does not find the id.
+                ConvertTo-PostureSupportText -Text 'Key 0a3fa85f6-5717-cafe-b3fc-2c963f66afa6 and cafe' -Index $index -LocalName ([ordered]@{})
+            )
+        }
+        $said[0] | Should -BeExactly 'Object {id} and {name}'
+        $said[1] | Should -BeExactly 'Key 0{id} and {name}' -Because 'R3-2: the id is written before the names, not cut by cafe'
+    }
+
+    It 'leaves characters shaped like its own tokens as they are, without failing (M140 R2-6)' {
+        $odd = "x $([char]0xE0FF)$([char]0xE100)$([char]0xE105) and $([char]0xE0FD)$([char]0xE100)$([char]0xE100) y"
+        InModuleScope TenantKeep.Posture -Parameters @{ T = "$odd 11111111-2222-3333-4444-555555555555" } { param($T) ConvertTo-PostureSupportText -Text $T -Name 'Contoso' -LocalName ([ordered]@{ 'CONTOSO-PC01' = '{machine}' }) } |
+            Should -BeExactly "$odd {id}"
+    }
+
+    It 'works out which local names go first once for the same names, not once for every text (M140 R2-8)' {
+        $calls = InModuleScope TenantKeep.Posture {
+            $script:PostureEarlyLocalCache = $null
+            $d = [System.Collections.Generic.Dictionary[string, string]]::new(); $d['Finance Kiosk'] = 'object'
+            $index = New-PostureNameIndex -Name $d
+            $local = [ordered]@{ qzvbox = '{machine}' }
+            # The text as it came: what is counted is how often each is asked for, not the answer.
+            Mock Hide-PostureName { $Text }
+            foreach ($x in 1..3) { $null = ConvertTo-PostureSupportText -Text "field $x on qzvbox" -Index $index -LocalName $local }
+            Should -Invoke Hide-PostureName -ParameterFilter { $Text -ceq 'qzvbox' } -Times 1 -Exactly
+            Should -Invoke Hide-PostureName -ParameterFilter { $Text -like 'field * on qzvbox' } -Times 3 -Exactly
+            $true
+        }
+        $calls | Should -BeTrue
+    }
+
+    It 'finds an address of every cloud whole, to its end: <Why> (M140 R1-5)' -ForEach @(
+        @{ Why = 'a SharePoint dogfood address'; Text = 'Site https://contoso.sharepoint-df.com/sites/Secret/x refused'; Shown = 'Site https://{site} refused' }
+        @{ Why = 'a SharePoint address of the US government''s DoD cloud'; Text = 'Site https://contoso.sharepoint-mil.us/sites/Secret/x refused'; Shown = 'Site https://{site} refused' }
+        @{ Why = 'a SharePoint address of 21Vianet'; Text = 'Site https://contoso.sharepoint.cn/sites/Secret/x refused'; Shown = 'Site https://{site} refused' }
+        @{ Why = 'an onmicrosoft.us name'; Text = 'Tenant contoso.onmicrosoft.us refused'; Shown = 'Tenant {tenant}.onmicrosoft.us refused' }
+        @{ Why = 'a 21Vianet name'; Text = 'Tenant contoso.partner.onmschina.cn refused'; Shown = 'Tenant {tenant}.partner.onmschina.cn refused' }
+        @{ Why = 'a site path with %20'; Text = 'Read https://contoso.sharepoint.com/sites/x/Shared%20Documents/Secret%20Plan.docx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a site path with a space that goes on'; Text = 'Read https://contoso.sharepoint.com/sites/x/Shared Documents/Secret Plan/Q3.docx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a site path ending in Shared Documents'; Text = 'Read https://contoso.sharepoint.com/sites/x/Shared Documents'; Shown = 'Read https://{site}' }
+        @{ Why = 'a site address in quotes, to its closing quote (M140 R2-3)'; Text = "Read 'https://contoso.sharepoint.com/sites/x/Shared Documents/Secret Plan.docx' and `"https://contoso.sharepoint.com/sites/x/Board notes`" today"; Shown = "Read 'https://{site}' and `"https://{site}`" today" }
+        @{ Why = 'an address in single quotes with an apostrophe in a folder (M140 R4-1)'; Text = "Site 'https://contoso.sharepoint.com/sites/x/Bob's Files/y.docx' refused"; Shown = "Site 'https://{site}' refused" }
+        @{ Why = 'an address in single quotes with a plural''s apostrophe (M140 R4-1)'; Text = "Site 'https://contoso.sharepoint.com/sites/Directors' Files/y.docx' refused"; Shown = "Site 'https://{site}' refused" }
+        @{ Why = 'an address in single quotes with an apostrophe in a name (M140 R4-1)'; Text = "Site 'https://contoso.sharepoint.com/sites/O'Brien' refused"; Shown = "Site 'https://{site}' refused" }
+        @{ Why = 'an address in a JSON string''s escaped quotes, the backslash kept (M140 R4-2)'; Text = 'Site \"https://contoso.sharepoint.com/sites/x\" not found'; Shown = 'Site \"https://{site}\" not found' }
+        @{ Why = 'an address in quotes with a space, another address after it (M140 R5-1)'; Text = "Moved 'https://contoso.sharepoint.com/sites/a/Old Plans' https://graph.microsoft.com/v1.0/sites/root done"; Shown = "Moved 'https://{site}' https://graph.microsoft.com/v1.0/sites/root done" }
+        @{ Why = 'an address in quotes with a space, words with a slash after it (M140 R5-1)'; Text = "Moved 'https://contoso.sharepoint.com/sites/a/Old Plans' to/from the archive"; Shown = "Moved 'https://{site}' to/from the archive" }
+        @{ Why = 'an address ending in an escaped backslash in a JSON string, which stays JSON (M140 R5-2)'; Text = '{"url":"https://contoso.sharepoint.com/sites/x\\","n":1}'; Shown = '{"url":"https://{site}","n":1}' }
+        @{ Why = 'a last file name with spaces, before more words (M140 R2-3)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Shared Documents/Secret Plan.docx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a page and a macro workbook (M140 R3-4)'; Text = 'Read https://contoso.sharepoint.com/sites/x/SitePages/Board meeting.aspx and https://contoso.sharepoint.com/sites/x/Plans/Q3 budget.xlsm today'; Shown = 'Read https://{site} and https://{site} today' }
+        @{ Why = 'a last file name with spaces, ending a sentence (M140 R2-3)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/Q3 budget final.xlsx. Then stop.'; Shown = 'Read https://{site}. Then stop.' }
+        @{ Why = 'prose after the address, which stays (M140 R2-3)'; Text = 'Read https://contoso.sharepoint.com/sites/x and then stop'; Shown = 'Read https://{site} and then stop' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } { param($T) ConvertTo-PostureSupportText -Text $T -Name 'Contoso' -LocalName ([ordered]@{}) } | Should -BeExactly $Shown
+    }
+
+    It 'takes no placeholder word or product name for this machine''s name, from a header or this process (M140 R5-1, R4-2)' {
+        $header = @('**********************', 'PowerShell transcript start', 'Username: folder\machine', 'RunAs User: EXCHANGE\Graph', 'Machine: site (Unix 27.2.1)', 'Host Application: pwsh', 'Process ID: 1', 'PSVersion: 7.4.0', '**********************') -join "`n"
+        $words = 'machine', 'domain', 'site', 'name', 'tenant', 'client', 'command', 'resource', 'folder', 'module', 'run', 'EXCHANGE', 'azure', 'graph', 'Teams', 'SharePoint', 'Intune', 'Defender', 'Entra'
+        $found = InModuleScope TenantKeep.Posture -Parameters @{ T = $header } { param($T) @((Get-PostureLocalAccountName -Transcript $T).get_Keys()) }
+        foreach ($w in $words) { $found | Should -Not -Contain $w -Because "$w is a word of the module's own text" }
+        $body = 'Wrote <a folder of this machine>/x.json and {machine}; Connect-ExchangeOnline to Exchange, Azure, Graph, Teams, SharePoint, Intune, Defender and Entra.'
+        $said = InModuleScope TenantKeep.Posture -Parameters @{ T = "$header`n$body" } { param($T) Hide-PostureTranscriptHeader -Text $T }
+        $said | Should -Match ('(?m)^' + [regex]::Escape($body) + '$')
+    }
+
+    It 'gives the same text when it is taken through twice, a placeholder word passed as a name included (M140 R5-1)' {
+        $once = InModuleScope TenantKeep.Posture {
+            $local = [ordered]@{ jsmith = '{user}'; machine = '{machine}'; folder = '{machine}' }
+            $first = ConvertTo-PostureSupportText -Text 'jsmith on the machine read <a folder of this machine>/x and <run folder>/y as {user} on {machine}' -Name 'name', 'user', 'site' -LocalName $local
+            @($first, (ConvertTo-PostureSupportText -Text $first -Name 'name', 'user', 'site' -LocalName $local))
+        }
+        $once[0] | Should -BeExactly '{user} on the {machine} read <a folder of this machine>/x and <run folder>/y as {user} on {machine}'
+        $once[1] | Should -BeExactly $once[0]
+    }
+
+    It 'skips a header value already written as a placeholder, so a transcript taken through twice stays the same (M140 R5-4)' {
+        $header = @('**********************', 'PowerShell transcript start', 'Username: {domain}\{user}', 'RunAs User: {user}', 'Machine: {machine}', 'Host Application: {command}', 'Process ID: 1', 'PSVersion: 7.4.0', '**********************', 'Done by {user} on {machine}.') -join "`n"
+        $result = InModuleScope TenantKeep.Posture -Parameters @{ T = $header } {
+            param($T)
+            @{ keys = @((Get-PostureLocalAccountName -Transcript $T).get_Keys()); once = (Hide-PostureTranscriptHeader -Text $T) }
+        }
+        $result.keys | Where-Object { $_.StartsWith('{') } | Should -BeNullOrEmpty
+        $twice = InModuleScope TenantKeep.Posture -Parameters @{ T = $result.once } { param($T) Hide-PostureTranscriptHeader -Text $T }
+        $twice | Should -BeExactly $result.once
+        $twice | Should -Match '(?m)^Done by \{user\} on \{machine\}\.$'
+    }
+
+    It 'takes the Mac''s own names out too: the local host name, the computer name whole and its owner''s possessive (M140 R5-2)' {
+        $said = InModuleScope TenantKeep.Posture {
+            Mock Get-PostureMacMachineName { [ordered]@{ LocalHostName = 'Qzvs-MacBook-Pro'; ComputerName = "Qzv$([char]0x2019)s MacBook Pro" } }
+            $names = Get-PostureLocalAccountName
+            @{
+                keys = @($names.get_Keys())
+                text = ConvertTo-PostureSupportText -Text "Sent from Qzv$([char]0x2019)s MacBook Pro (Qzvs-MacBook-Pro.local), Qzv's MacBook Pro and Qzv's iPhone. Qzv is a word left." -LocalName $names
+            }
+        }
+        $said.keys | Should -Contain 'Qzvs-MacBook-Pro'
+        $said.keys | Should -Contain "Qzv$([char]0x2019)s MacBook Pro"
+        $said.text | Should -BeExactly 'Sent from {machine} ({machine}.local), {machine} and {user} iPhone. Qzv is a word left.'
+    }
+
+    It 'reads no Mac name where scutil is not there, without failing, and reads them once' {
+        $got = InModuleScope TenantKeep.Posture {
+            $saved = $script:PostureMacMachineName
+            try {
+                $script:PostureMacMachineName = $null
+                Mock Get-Command { $null } -ParameterFilter { $Name -eq 'scutil' }
+                $first = Get-PostureMacMachineName
+                $second = Get-PostureMacMachineName
+                @{ first = $first.get_Count(); second = $second.get_Count() }
+            }
+            finally { $script:PostureMacMachineName = $saved }
+        }
+        $got.first | Should -Be 0
+        $got.second | Should -Be 0
+        Should -Invoke -ModuleName TenantKeep.Posture Get-Command -ParameterFilter { $Name -eq 'scutil' } -Times $(if ($IsMacOS) { 1 } else { 0 }) -Exactly
+    }
+
+    It 'ends Host Application at the header''s own Process ID, past a command that holds one and a line of asterisks (M140 R3-4)' {
+        $text = @(
+            '**********************', 'PowerShell transcript start', 'Username: QZVBOX\qzvowner', 'Machine: QZVBOX (Unix 27.2.1)'
+            'Host Application: pwsh -Command "first line', 'Process ID: 9', '**********************', 'Username: nobody', 'secret qzvplan tail"'
+            'Process ID: 4242', 'PSVersion: 7.4.0', 'PSEdition: Core', 'OS: Darwin 27.2.0', '**********************', 'collecting'
+        ) -join "`n"
+        $said = InModuleScope TenantKeep.Posture -Parameters @{ T = $text } { param($T) Hide-PostureTranscriptHeader -Text $T }
+        $said | Should -Match '(?m)^Host Application: \{command\}\nProcess ID: 4242$'
+        $said | Should -Not -Match 'qzvplan' -Because 'the rest of the command is the command line too'
+        $said | Should -Match '(?m)^collecting$'
+    }
+
     It 'honours -WhatIf and refuses a folder that is not a run' {
         $run = & $script:NewRun (Join-Path $TestDrive 'run4')
         $null = Export-PostureDiagnostics -Run $run -WhatIf

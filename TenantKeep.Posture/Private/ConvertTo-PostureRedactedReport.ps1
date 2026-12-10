@@ -1,13 +1,18 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 
 # What is found by its shape, each group a kind: a directory path in Azure, an address, a sign-in name, a security id,
-# an id, an IP address (four parts of 0 to 255, or IPv6), a SharePoint host and an onmicrosoft.com name.
+# an id, an IP address (four parts of 0 to 255, or IPv6), a SharePoint host and an onmicrosoft.com name. A sign-in name
+# in a Graph address can have its @ written %40. A SharePoint host of every cloud (-df, -mil.us, .us, .cn, .de), with its
+# path to the end as the support text takes it (ConvertTo-PostureSupportText, $script:PostureSiteRest), and one straight
+# after a quote to the closing quote, spaces and all; an onmicrosoft name of every cloud, 21Vianet's
+# partner.onmschina.cn too. Hide-PostureName replaces these and the tenant's names in one pass, the one that starts
+# first and then the longest, so a name inside one (contoso in jsmith@contoso.com) is never taken out before it.
 $script:PostureShapePattern = [regex]::new(@(
         '(?<keep>\{(?:name|user|site|id|ip|resource|folder|client)\})'
-        '(?<site>(?:https?://)?(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df)?\.(?:com|us|cn|de)(?:/[^"\s<>\\]*)?)'
+        '(?<site>(?<=(?<sq>[''"`]))(?:https?://)?(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<sq>(?![\p{L}\p{N}]| [^"\s<>\\/]+/))|(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<sq>))|(?:https?://)?(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:/[^"\s<>\\]*(?:(?<=/Shared) Documents(?![\p{L}\p{N}])[^"\s<>\\]*| [^"\s<>\\/]+/[^"\s<>\\]*| (?:[^"\s<>\\/]+ ){0,4}[^"\s<>\\/]+\.(?:docx?|docm|xlsx?|xlsm|pptx?|pptm|pdf|txt|csv|one|vsdx|msg|md|zip|json|aspx|png|jpe?g|mp4)(?![\p{L}\p{N}]))*)?)'
         '(?<resource>/(?:subscriptions|providers/Microsoft\.Management/managementGroups)/[^\s,;"''<>()]+)'
-        '(?<user>[\p{L}\p{N}._%+''#-]{1,128}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,24})'
-        '(?<domain>(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}(?:\.mail)?\.onmicrosoft\.(?:com|us|de|cn))'
+        '(?<user>[\p{L}\p{N}._%+''#-]{1,128}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,24})'
+        '(?<domain>(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}(?:(?:\.mail)?\.onmicrosoft\.(?:com|us|de|cn)|\.partner\.onmschina\.cn))'
         '(?<sid>S-1-5-21-\d+(?:-\d+)+)'
         '(?<id>(?<![0-9a-fA-F])[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?![0-9a-fA-F]))'
         '(?<ip>(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]))'

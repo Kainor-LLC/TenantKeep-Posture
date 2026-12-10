@@ -34,6 +34,8 @@ function ConvertTo-PostureAiBrief {
         A finding's text is cut at 400 characters, and other values at 500 (findings.json holds them whole). The
         engine's Not judged sentence (the result's notJudged) is not: it has a line of its own under the finding, which
         says "Rows not judged" once and leaves out the sentence's own "Not judged: ", and
+        ends with "No other policy or setting is known to reach anybody." where the provider's note that the finding
+        was judged without those rows said so (the note itself leaves the finding's line), and
         the affected count says it leaves those rows out, or that it counts the part that was read. Under "No answer
         yet" the checks with a cause are grouped once by it, each with its own reason (cut at 1000) or, for the
         licences, the licence it needs; the rest are grouped by their reason. When the licences are not known, Run
@@ -490,10 +492,16 @@ function New-PostureAiBriefText {
         # So does a note that it was judged without the rows TenantKeep does not know (the Intune policies that do not
         # say whom they reach); a file read in part (the engine's "Judged on part of the data") is still said here.
         $without = [string](& $v $own 'judgedOnPart') -replace '(?s)\s*Judged on part of the data: .*$', ''
-        if ($left -and $without -like 'Judged without what TenantKeep does not know:*') { $told = ($told.Replace($without, ' ') -replace '\s{2,}', ' ').Trim() }
+        # The note's last clause, that nothing else is known to reach anybody (Get-PostureEndpointFact writes it only when no
+        # policy is), says what the Not judged sentence does not: it goes on that line.
+        $reachNobody = ''
+        if ($left -and $without -like 'Judged without what TenantKeep does not know:*') {
+            $told = ($told.Replace($without, ' ') -replace '\s{2,}', ' ').Trim()
+            if ($without -match ',\s*and no other policy or setting is known to reach anybody\.\s*$') { $reachNobody = ' No other policy or setting is known to reach anybody.' }
+        }
         & $line "  - Rank $($f.rank).$(if ($said -or $told) { ' Found: ' })$said$(if ($said) { '.' })$(if ($told) { "$(if ($said) { ' ' })$(& $esc $told 400)" })"
         # The engine's sentence opens with its own "Not judged: ", which this line's lead-in already says.
-        if ($left) { & $line "  - Rows not judged (the fail stands on what was judged, and they may be affected too): $(& $esc ($left -replace '^\s*Not judged:\s*', '') ([int]::MaxValue))" }
+        if ($left) { & $line "  - Rows not judged (the fail stands on what was judged, and they may be affected too): $(& $esc ($left -replace '^\s*Not judged:\s*', '') ([int]::MaxValue))$reachNobody" }
         if ([string]$f.severity -notin $WithoutSteps) { & $line "  - Fix: $(@(@($f.steps) | ForEach-Object { & $step $_ $card }) -join ' ')" }
         if ($f.userImpact) { & $line "  - Impact $(& $esc $f.userImpact.level)$(if ($f.userImpact.whatUsersNotice) { ": $(& $esc $f.userImpact.whatUsersNotice)" })" }
         if ($f.learn) { & $line "  - Learn: $(& $url $f.learn)" }

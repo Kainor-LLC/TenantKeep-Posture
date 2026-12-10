@@ -435,7 +435,9 @@ pattern; read it before sending. The block writes the folders of this machine th
 copy made to share and in the diagnostics zip (the copy made to share also replaces the tenant's names, as everywhere
 in it): the run's folder as `<run folder>`, the client folder as `<the client folder>`, the folders above them as
 `<a folder of this machine>` (up to your home folder, which is written `~`), and a script outside the module and your
-home folder by its file name, since a folder above it can name your account. For the whole run's logs at once:
+home folder by its file name, since a folder above it can name your account, as is any other data, log or settings
+file there (`/opt/<account>-data/x.json` is `x.json`); a Graph or Azure path and a web address stay as they are. For
+the whole run's logs at once:
 
 ```powershell
 Export-PostureDiagnostics -Run ~/tenantkeep/evidence/20261120-0957
@@ -444,8 +446,8 @@ Export-PostureDiagnostics -Run ~/tenantkeep/evidence/20261120-0957
 It writes `share/diagnostics-<stamp>.zip` in the run folder: summary.txt with every failure, plus errors, run plan,
 call ledger, collection record and transcript, each redacted the same way; the transcript's header says `{user}`,
 `{machine}` and `{command}` for the account, the computer and the command line that started PowerShell, and those
-names, with the ones PowerShell runs as, are written `{user}` and `{machine}` wherever they stand as words, in every
-file and in the Copy for Support blocks. No evidence, report, checks or redaction
+names, with the ones PowerShell runs as (and on a Mac its computer name, such as `Jane's MacBook Pro`), are written
+`{user}` and `{machine}` wherever they stand as words, in every file and in the Copy for Support blocks. No evidence, report, checks or redaction
 key goes in. Read summary.txt before sending; the redaction is by pattern and by the names the run's evidence holds.
 
 ## 8d. For tools and AI

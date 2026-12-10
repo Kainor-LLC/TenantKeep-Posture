@@ -219,6 +219,28 @@ Describe 'What a planner needs from the brief' {
         [regex]::Matches($script:Demo.Text, '(?m)^  - Rows not judged ').Count | Should -Be 1
     }
 
+    It 'keeps the note that no other policy is known to reach anybody, on the Rows not judged line, when the Found line drops the note (M130 R1-3)' {
+        $m = & $script:Shallow $script:Demo.Model
+        $said = '2 settings catalog policies in 09-intune-config-profiles-settings-catalog.json do not say whom they reach, in the count of assignments or the kinds of targets (Policy zq-one, Policy zq-two)'
+        $left = "Not judged: $said. The check fails whether or not they reach anybody."
+        $note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."
+        $doc = & $script:Shallow $m.findings
+        $target = @($doc.findings | Where-Object { $_.affectedCount -gt 0 -and $_.id -ne 'EP-026' })[0]
+        $doc.findings = @($doc.findings | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.finding = "The plain reason. $note $left"; $c } else { $_ } })
+        $m.findings = $doc
+        $m.results = @($m.results | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.reason = "The plain reason. $note $left"; $c.notJudged = $left; $c.judgedOnPart = $note; $c } else { $_ } })
+        $text = & $script:Brief $m
+        $block = [regex]::Match($text, "(?ms)^- \*\*$($target.id)\*\* (.*?)(?=^- |^#|\n\n)").Groups[1].Value
+        $block | Should -Not -Match 'Judged without what TenantKeep does not know' -Because 'the Rows not judged line says which rows'
+        $block | Should -Match ('(?m)^  - Rows not judged [^\n]*' + [regex]::Escape('The check fails whether or not they reach anybody. No other policy or setting is known to reach anybody.') + '$')
+        # Without the note (a policy that is known to reach somebody), the line says nothing of the kind.
+        $m.results = @($m.results | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.reason = "The plain reason. $left"; $c.judgedOnPart = $null; $c } else { $_ } })
+        $doc.findings = @($doc.findings | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.finding = "The plain reason. $left"; $c } else { $_ } })
+        $m.findings = $doc
+        $text = & $script:Brief $m
+        [regex]::Match($text, "(?ms)^- \*\*$($target.id)\*\* (.*?)(?=^- |^#|\n\n)").Groups[1].Value | Should -Not -Match 'No other policy or setting is known to reach anybody'
+    }
+
     It 'says in section 3 the licences the profile lists that no subscription carries, the files left from an earlier attempt and where the run stopped' {
         $m = & $script:Shallow $script:Demo.Model
         $rh = & $script:Shallow $m.runHealth

@@ -21,7 +21,8 @@ function Export-PostureDiagnostics {
         In every file, the run's folder is written <run folder>, the client folder <the client folder> and each folder
         above them <a folder of this machine>, down to the home folder, which is written ~: a folder outside the home
         folder keeps its whole path, and a folder above it can name the account. A script outside the module and the
-        home folder is written by its file name. The transcript's header says {user} for the account, {machine} for
+        home folder is written by its file name, and so is any other data, log or settings file outside them; a Graph or
+        Azure path and a web address stay. The transcript's header says {user} for the account, {machine} for
         the computer and {command} for the command line that started PowerShell.
     .PARAMETER Run
         The run folder (or its evidence folder).
