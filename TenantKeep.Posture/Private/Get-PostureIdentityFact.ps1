@@ -2267,7 +2267,16 @@ function Get-PostureIdentityFact {
                 $p1Reason = "Whether the tenant has Entra ID P1 is not known: the profile lists $($unsure -join ' and '), which stands for both the Microsoft 365 suite, which includes Entra ID P1, and the Office 365 suite, which does not, and $skuSays. Without P1 security defaults are needed; with it Conditional Access takes their place. $(if ($profileOnly) { 'List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).' } else { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra)), or list P1 in the profile if the tenant has it." })"
             }
             elseif ($p1Unseen) {
-                $p1Reason = "Whether the tenant has Entra ID P1 is not known: $skuSays, and the profile does not list it, which a profile made from these subscriptions cannot either. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
+                # A token that brings P1 and the profile cannot show, read as the licence gate and the AI brief read
+                # it (Get-PostureHeldLicence, cannotShow: what a hand-written M365A5 or M365G5 could bring, or a
+                # detected profile's licensesUnknown): the profile cannot say, rather than does not list it.
+                $profileHeld = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+                $p1Cannot = @($(if ($profileHeld -and [string]$profileHeld.source -eq 'profile') { $profileHeld.cannotShow }) | Where-Object { $_ -and $_ -in $p1Tokens } | Sort-Object -Unique)
+                $profileSays = $(
+                    if ($p1Cannot.Count -eq 0) { 'the profile does not list it, which a profile made from these subscriptions cannot either' }
+                    elseif ($p1Suites.Count -gt 0) { "the profile cannot say whether the tenant holds it: it lists $($p1Suites -join ' and '), a suite whose features this report does not list" }
+                    else { "the profile cannot say whether the tenant holds it: it records $($p1Cannot -join ' and ') as $(if ($p1Cannot.Count -eq 1) { 'one' } else { 'ones' }) the subscriptions it was made from could not show" })
+                $p1Reason = "Whether the tenant has Entra ID P1 is not known: $skuSays, and $profileSays. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
             }
             # A suite name whose features the report does not know (Get-PostureUnresolvedLicence: M365A5, M365G5) may
             # bring P1, so a list without P1 beside it is no answer.

@@ -417,6 +417,37 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         (& $script:Facts (& $script:Defaults 'sd-gov-and-p1' @{ isEnabled = $false } @($gov, $script:Premium))).notApplicable['ID-060'] | Should -Match 'Entra ID P1'
     }
 
+    # The licence gate reads a token the profile cannot show (cannotShow in Get-PostureHeldLicence: what a hand-written
+    # M365A5 or M365G5 could bring, or what a detected profile records in licensesUnknown) as neither held nor
+    # missing, and the AI brief says the profile cannot say whether it holds it. Beside subscriptions that cannot show
+    # P1 either, ID-060 says the same, never that the profile does not list it. The answer stays no answer.
+    It 'says the profile cannot say whether the tenant has Entra ID P1 when <Case>, beside subscriptions that cannot show it' -ForEach @(
+        @{ Case = 'a hand-written profile lists M365A5'; Json = '{ "licenses": ["M365A5"] }'; Why = 'it lists M365A5, a suite whose features this report does not list' }
+        @{ Case = 'a hand-written profile lists M365G5'; Json = '{ "licenses": ["M365G5"] }'; Why = 'it lists M365G5, a suite whose features this report does not list' }
+        @{ Case = 'a detected profile records P1 as not known'; Json = '{ "licenses": ["MDO1"], "licensesUnknown": { "P1": ["AAD_PREMIUM_GOV"] } }'; Why = 'it records P1 as one the subscriptions it was made from could not show' }
+    ) {
+        $gov = @{ skuPartNumber = 'SPB_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_GOV'; provisioningStatus = 'Success' }) }
+        $dir = & $script:Defaults "sd-gov-cannot-$($Case -replace '\W', '-')" @{ isEnabled = $false } @($script:Standard, $gov)
+        Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value $Json
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+        $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -BeExactly "Whether the tenant has Entra ID P1 is not known: 01-subscribed-skus.json carries AAD_PREMIUM_GOV, a plan of Entra ID P1 or P2 under a name this report does not list (as a government cloud does), so it cannot show whether the tenant has P1, and the profile cannot say whether the tenant holds it: $Why. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
+        $r.reason | Should -Not -Match 'the profile does not list it'
+    }
+
+    It 'still says the profile does not list Entra ID P1 when the profile can show it, beside subscriptions that cannot' {
+        $gov = @{ skuPartNumber = 'SPB_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_GOV'; provisioningStatus = 'Success' }) }
+        $dir = & $script:Defaults 'sd-gov-can-show' @{ isEnabled = $false } @($script:Standard, $gov)
+        Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value '{ "licenses": ["MDO1"] }'
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+        $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'AAD_PREMIUM_GOV.*the profile does not list it, which a profile made from these subscriptions cannot either\.'
+    }
+
     It 'has no answer when whether the tenant has Entra ID P1 is not known, or the policy does not say whether it is on' {
         (& $script:Facts (& $script:Defaults 'sd-nolic' @{ isEnabled = $false })).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known'
         (& $script:Facts (& $script:Defaults 'sd-noskus' @{ isEnabled = $true } @())).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known'

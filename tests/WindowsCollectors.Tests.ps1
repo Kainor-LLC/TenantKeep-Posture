@@ -229,9 +229,14 @@ function Get-CimInstance {
         @{ Field = 'PasswordAgeDays'; File = 'ad-05-kerberoastable'; Step = 'Kerberoastable and AS-REP roastable accounts'; StandIn = 'function Get-ADServiceAccount { param($Filter) }; function Get-ADUser { param($LDAPFilter, $Properties) if ($LDAPFilter -like "*servicePrincipalName*") { [pscustomobject]@{ SamAccountName = "svc"; Enabled = $true; ServicePrincipalName = @("http/app"); PasswordLastSet = DATE; "msDS-SupportedEncryptionTypes" = 24; adminCount = $null } } }' }
         @{ Field = 'SeamlessSsoKeyAgeDays'; File = 'ad-10-entra-accounts'; Step = 'Entra hybrid accounts'; StandIn = 'function Get-ADComputer { param($LDAPFilter, $Properties) if ($LDAPFilter -match "AZUREADSSOACC") { [pscustomobject]@{ Name = "AZUREADSSOACC"; PasswordLastSet = DATE } } }' }
     ) {
-        # The step's clock is 2026-11-20 08:00 UTC. Every reader holds an age to a limit (an admin password over 365
-        # days, krbtgt over 180, the Seamless SSO key over 30), so a part day counts as a day: [int] alone rounds 180.25
-        # down to 180 and puts an age past the limit under it.
+        # The step's clock is 2026-11-20 08:00 UTC. The checks that read these ages hold them to a limit
+        # (Get-PostureHybridFact, thresholds in checks/hybrid.json): HY-013 an admin account's PasswordAgeDays in
+        # ad-03-admin-accounts over maxAdminPasswordAgeDays (365); HY-014 KrbtgtPasswordAgeDays over maxKrbtgtAgeDays
+        # (180), which is Maester's AD-KRBTGT-01 and Secure Score's AATP_BuiltinKrbtgtAccountWithOldPassword; HY-028
+        # SeamlessSsoKeyAgeDays over maxSsoKeyAgeDays (30), Secure Score's AATP_AzureSsoAccountOldPasswords. HY-018
+        # only shows the PasswordAgeDays of ad-05-kerberoastable beside each account, and no check reads
+        # BuiltinAdministratorPasswordAgeDays yet. So a part day counts as a day: [int] alone rounds 180.25 down to 180
+        # and puts an age past the limit under it.
         foreach ($case in @(@('180.25', 181), @('180.5', 181), @('180', 180), @('179.9', 180), @('0.1', 1))) {
             $date = "[datetime]::new(2026, 11, 20, 8, 0, 0, [System.DateTimeKind]::Utc).AddDays(-$($case[0]))"
             $dir = & $script:RunStep $Step $StandIn.Replace('DATE', $date) "age-$File-$Field-$($case[0])"
