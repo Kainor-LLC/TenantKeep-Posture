@@ -97,11 +97,12 @@ Describe 'The rows not judged, in the shared brief' {
         foreach ($b in $withRows) {
             $id = $b.Groups[1].Value
             @([regex]::Matches($b.Value, '(?m)^  - Rows not judged')).Count | Should -Be 1 -Because "$id has one line for its rows not judged"
-            # The engine's sentence (Get-PostureUnknownReachText) always says "The check fails whether or not"; the
-            # brief's line keeps the sentence and drops its "Not judged: " opening, which the lead-in already says (M125).
-            @([regex]::Matches($b.Value, 'The check fails whether or not')).Count | Should -Be 1 -Because "$id says the not-judged sentence once"
+            # Every not-judged sentence says "The check fails whether or not" (Get-PostureUnknownReachText) or "The
+            # check fails whichever state" (Get-PostureCaFact and the engine's own default); the brief's line keeps the
+            # sentence and drops its "Not judged: " opening, which the lead-in already says (M125).
+            @([regex]::Matches($b.Value, 'The check fails wh(ether or not|ichever)')).Count | Should -Be 1 -Because "$id says the not-judged sentence once"
             $line = [regex]::Match($b.Value, '(?m)^  - Rows not judged[^\n]*').Value
-            $line | Should -Match 'The check fails whether or not' -Because "$id says the sentence on its Rows not judged line"
+            $line | Should -Match 'The check fails wh(ether or not|ichever)' -Because "$id says the sentence on its Rows not judged line"
             @([regex]::Matches($b.Value, '(?i)not judged:')).Count | Should -Be 0 -Because "$id does not open the sentence with a second Not judged"
             $line | Should -Match '\(policy-\d{3}, ' -Because "$id names the policies by placeholder"
             @($script:Named.Names | Where-Object { $line.Contains($_, [System.StringComparison]::OrdinalIgnoreCase) }) | Should -BeNullOrEmpty -Because "$id names no policy"

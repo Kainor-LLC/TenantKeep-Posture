@@ -418,20 +418,21 @@ function Get-PostureDevicesFact {
             # left out here as it is from the walk.
             $differs = @($steps | Where-Object { $_.unknown -and -not ($_.cmOnly -and $_.state -eq 'closed') -and ($_.state -eq 'unsaid' -or ($null -ne $answer -and ($_.state -eq 'closed') -ne $answer)) })
             if ($differs.Count -gt 0) {
-                $said = @($differs | ForEach-Object { $d = $_; $d.why | Where-Object { $_ -ne 'old' } | ForEach-Object { "$(if ($d.name) { $d.name } else { 'one with no name' }) $_" } })
-                return @{ closed = $null; by = @(); old = (@($differs | Where-Object { $_.why -contains 'old' }).Count -gt 0); why = $said; again = (@($differs | Where-Object { $_.again }).Count -gt 0); tie = $false }
+                # Each restriction's reasons, by name: one from an older collection says so beside the others' reasons.
+                $said = @($differs | ForEach-Object { $d = $_; $d.why | ForEach-Object { "$(if ($d.name) { $d.name } else { 'one with no name' }) $(if ($_ -eq 'old') { 'comes from a run before 0.4.1, which did not read whom it reaches' } else { $_ })" } })
+                return @{ closed = $null; by = @(); old = (@($differs | Where-Object { $_.why -contains 'old' }).Count -gt 0); why = $said; again = (@($differs | Where-Object { $_.again }).Count -gt 0); tie = $false; differing = $differs.Count }
             }
             @{ closed = $answer; by = $open.ToArray(); old = $false; why = @(); again = $false; tie = ($tie -and $null -eq $answer) }
         }
         $windowsGoverned = & $governing 'windows'
         $affected.windowsPersonalOpen = @($windowsGoverned.by | ForEach-Object { [ordered]@{ name = $_; detail = 'personal Windows devices can enrol under this restriction' } })
-        # A restriction that says otherwise than the rest and whose reach or priority is not known: a row from a run
-        # before 0.4.1, which did not read whom it reaches, or what this run's row does not say.
+        # The restrictions that say otherwise than the rest and whose reach or priority is not known, each with its
+        # reasons: a row from a run before 0.4.1, which did not read whom it reaches, or what this run's row does not say.
         $reachUnsaid = {
             param($Governed)
-            $again = "Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
-            if ($Governed.old) { return "A platform restriction in 09-intune-enrollment-restrictions.json says otherwise than the rest, and the run does not say whom it reaches (runs before 0.4.1 did not read it). $again" }
-            "A platform restriction in 09-intune-enrollment-restrictions.json says otherwise than the rest, and whom it reaches is not known: $(@($Governed.why | Sort-Object -Unique) -join '; ').$(if ($Governed.again) { " $again" } else { " Check the restriction's assignments and priority in Intune." })"
+            $many = $Governed.differing -gt 1
+            $lead = $(if ($many) { "$($Governed.differing) platform restrictions in 09-intune-enrollment-restrictions.json say otherwise than the rest, and whom they reach is not known" } else { 'A platform restriction in 09-intune-enrollment-restrictions.json says otherwise than the rest, and whom it reaches is not known' })
+            "$($lead): $(@($Governed.why | Sort-Object -Unique) -join '; ').$(if ($Governed.again) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { " Check $(if ($many) { 'each' } else { 'the' }) restriction's assignments and priority in Intune." })"
         }
         $tied = 'Two platform restrictions in 09-intune-enrollment-restrictions.json have the same priority and disagree, so which one a device meets first is not known.'
         if ($windowsGoverned.old -or $windowsGoverned.why.Count -gt 0) { $notEvaluated['DEV-009'] = & $reachUnsaid $windowsGoverned } elseif ($windowsGoverned.tie) { $notEvaluated['DEV-009'] = $tied }

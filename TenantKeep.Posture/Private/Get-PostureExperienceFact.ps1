@@ -282,9 +282,12 @@ function Get-PostureExperienceFact {
         # A policy that does not say what kind it is, or a phone policy that does not say whether it is assigned,
         # could be one assigned to phones: only a list that says both of every policy can show there is none.
         $unsure = @($policiesRead | Where-Object { -not (Test-PostureRowValue @($_) 'Type') }).Count + @($phones | Where-Object { -not (Test-PostureRowValue @($_) 'IsAssigned') }).Count
-        $unsureSay = "$unsure app protection policy(ies) in 09-intune-app-protection-policies.json do not say what kind they are or whether they are assigned"
+        $unsureSay = "$unsure app protection $(if ($unsure -eq 1) { 'policy' } else { 'policies' }) in 09-intune-app-protection-policies.json $(if ($unsure -eq 1) { 'does not say what kind it is or whether it is' } else { 'do not say what kind they are or whether they are' }) assigned"
+        # The collector writes Type and IsAssigned from what Graph returned, so a row Graph left them out of reads the
+        # same on a new collection: after that, only the policy in Intune says.
+        $unsureNext = "Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)); if the answer stays, check $(if ($unsure -eq 1) { 'the policy' } else { 'each policy' }) in the Intune admin center."
         if ($mobile.Count -eq 0 -and $unsure -eq 0) { $notApplicable['UX-018'] = 'No app protection policy for iOS or Android is assigned, so there is no app PIN to unlock with Face ID or a fingerprint. EP-018 judges whether phones need one.' }
-        elseif ($mobile.Count -eq 0) { $notEvaluated['UX-018'] = "No app protection policy for phones is known to be assigned, but $unsureSay. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        elseif ($mobile.Count -eq 0) { $notEvaluated['UX-018'] = "No app protection policy for phones is known to be assigned, but $unsureSay. $unsureNext" }
         elseif (-not (& $has $mobile[0] 'PinRequired')) { & $before @('UX-018') '09-intune-app-protection-policies' 'Intune' }
         else {
             $typed = @($mobile | Where-Object { (& $v $_ 'PinRequired') -eq $true -and ((& $v $_ 'FingerprintBlocked') -eq $true -or (& $v $_ 'FaceIdBlocked') -eq $true) })
@@ -293,7 +296,7 @@ function Get-PostureExperienceFact {
             $facts.appProtectionWithoutBiometrics = $(if ($said -or $typed.Count -gt 0) { $typed.Count } else { $null })
             $affected.appProtectionWithoutBiometrics = @($typed | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = 'PIN required, Face ID or fingerprint blocked' } })
             if ($unsure -gt 0 -and $typed.Count -gt 0) { $notes['UX-018'] = "Judged on the policies known to be assigned to phones; $unsureSay." }
-            elseif ($unsure -gt 0) { $notEvaluated['UX-018'] = "No policy assigned to phones blocks biometrics, but $unsureSay. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+            elseif ($unsure -gt 0) { $notEvaluated['UX-018'] = "No policy assigned to phones blocks biometrics, but $unsureSay. $unsureNext" }
         }
     }
 

@@ -1762,7 +1762,11 @@ function Get-PostureEndpointFact {
         $sources = [System.Collections.Generic.List[object]]::new()
         foreach ($key in @($unknownPolicies | ForEach-Object { & $sourceOf $_ } | Select-Object -Unique)) {
             $mine = @($unknownPolicies | Where-Object { (& $sourceOf $_) -eq $key })
-            $sources.Add(@{ key = $key; kind = 'policy'; name = (@($mine | ForEach-Object { & $unknownName $_ }) -join ', '); count = $mine.Count; causes = @($mine | ForEach-Object { Get-PostureIntuneReachCause -Policy $_ } | Sort-Object -Unique) })
+            # The policies with no id are one source, and its reason names them together: a cause is given only when
+            # every one of them has it, so that no sentence is said of a policy it is not true of. Without one, the
+            # reason says plainly that whom they reach is not known (Get-PostureUnknownReachText).
+            $theirCauses = @($mine | ForEach-Object { Get-PostureIntuneReachCause -Policy $_ } | Sort-Object -Unique)
+            $sources.Add(@{ key = $key; kind = 'policy'; name = (@($mine | ForEach-Object { & $unknownName $_ }) -join ', '); count = $mine.Count; causes = $(if ($theirCauses.Count -eq 1) { $theirCauses } else { @() }) })
         }
         if ($strayRows.Count -gt 0) { $sources.Add(@{ key = ':rows'; kind = 'rows'; name = ''; count = $strayRows.Count }) }
         $bothWays = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case -DeviceState $carried })

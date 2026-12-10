@@ -232,6 +232,18 @@ Describe 'Nothing to judge is not a pass (UX-017, UX-018)' {
         $mixed = (& $script:Nothing @{ '09-intune-app-protection-policies' = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $false }, @{ DisplayName = 'Android apps'; Type = 'androidManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true }) })['UX-018']
         $mixed.status | Should -Be 'notEvaluated' -Because 'the policy that does not say whether it is assigned could block biometrics'
     }
+
+    It 'UX-018 sends the person to the policy in Intune when a new collection reads it the same way (<What>)' -ForEach @(
+        @{ What = 'no policy known to be assigned, one policy unsure'; Unsure = 1; Policies = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true; FaceIdBlocked = $true }); Look = 'the policy' }
+        @{ What = 'none assigned blocks biometrics, two policies unsure'; Unsure = 2; Policies = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $false }, @{ DisplayName = 'Android apps'; Type = 'androidManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true }, @{ DisplayName = 'Phones'; PinRequired = $true }); Look = 'each policy' }
+    ) {
+        # The collector writes Type and IsAssigned from what Graph returned, so a row Graph left them out of reads the
+        # same on a new collection.
+        $r = (& $script:Nothing @{ '09-intune-app-protection-policies' = $Policies })['UX-018']
+        $r.status | Should -Be 'notEvaluated' -Because $What
+        $r.reason | Should -Match "Collect Intune again \([^)]*\); if the answer stays, check $Look in the Intune admin center\."
+        $r.reason | Should -Match "\b$Unsure app protection $(if ($Unsure -eq 1) { 'policy in 09-intune-app-protection-policies\.json does' } else { 'policies in 09-intune-app-protection-policies\.json do' }) not say"
+    }
 }
 
 Describe 'The Company Portal carries the organisation''s name (UX-025)' {

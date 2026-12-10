@@ -569,3 +569,64 @@ Describe 'What the reason says to do about a policy whose reach is not known' {
         }
     }
 }
+
+# M134: a reason that names several policies or restrictions says of each only what is true of it.
+Describe 'A reason that names several policies says of each only what is true of it' {
+    It 'gives the settings catalog policies with no id no cause they do not share (EP-001)' {
+        # The Windows and Edge baselines reach a group; the Defender baseline is only in two policies with no id, whose
+        # reach is not known for different reasons, so EP-001 turns on them. The provider takes them as one source.
+        $base = { param([string] $Id, [string] $Template) [ordered]@{ Id = $Id; Name = "Policy $Template"; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'baseline'; TemplateDisplayName = $Template; Assignments = 1; Targets = @('group') } }
+        $noId = {
+            param([string] $Name, $Targets)
+            $row = [ordered]@{ Id = ''; Name = $Name; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'baseline'; TemplateDisplayName = 'Microsoft Defender for Endpoint Security Baseline' }
+            if ($null -ne $Targets) { $row.Targets = @($Targets) }
+            $row
+        }
+        $judge = { param([object[]] $Defender) & $script:Judge 'EP-001' 'endpoint' @{ '09-intune-config-profiles-settings-catalog' = @((& $base 'w' 'Security Baseline for Windows 10 and later'), (& $base 'e' 'Security Baseline for Microsoft Edge')) + $Defender; '09-intune-policy-settings' = @() } '{ "version": 1, "licenses": ["E5", "Intune"], "platforms": ["windows"] }' }
+
+        # Defender A: Graph did not return its assignments. Defender B: a target of a kind the collector does not know.
+        $r = & $judge @((& $noId 'Defender A' $null), (& $noId 'Defender B' @('unknown')))
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'Defender A, Defender B'
+        $r.reason | Should -Not -Match 'Graph did not return the assignments of' -Because 'Graph returned the assignments of Defender B'
+        $r.reason | Should -Not -Match 'a target of a kind the collector does not know' -Because 'Defender A names no target at all'
+        $r.reason | Should -Match 'Collect Intune again' -Because 'a new collection can read the assignments of Defender A'
+
+        # The same cause for both is true of each, and is said.
+        $r = & $judge @((& $noId 'Defender A' $null), (& $noId 'Defender B' $null))
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'Graph did not return the assignments of Defender A, Defender B\.'
+    }
+
+    It 'says a count that is no number is a row this version of the collector does not write' {
+        InModuleScope TenantKeep.Posture {
+            $said = Get-PostureUnknownReachText -Sources @(, @{ name = 'A'; kind = 'policy'; causes = @('noCount') })
+            $said.reason | Should -Match 'A does not give its count of assignments as a number, which this version of the collector does not write\.'
+            $said.reason | Should -Not -Match 'always writes' -Because 'the collector leaves the count out when it does not know it'
+        }
+    }
+
+    It 'keeps every restriction''s reason beside one from an older collection, and names them in the plural (DEV-009)' {
+        $shut = & $script:Default @{ windowsPersonalBlocked = $true }
+        $old = & $script:Single 'windows' @{ Id = 'o'; DisplayName = 'Old loose'; Priority = 1; windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }; $old.Remove('Targets')
+        $kind = & $script:Single 'windows' @{ Id = 'k'; DisplayName = 'Kind loose'; Priority = 2; Targets = @('unknown'); windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }; $kind.Remove('Assignments')
+        $r = & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @($shut, $old, $kind) }
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'Old loose comes from a run before 0\.4\.1'
+        $r.reason | Should -Match 'Kind loose is assigned to a target of a kind the collector does not know' -Because 'the older row does not take the other reason away'
+        $r.reason | Should -Match '2 platform restrictions in 09-intune-enrollment-restrictions\.json say otherwise than the rest'
+        $r.reason | Should -Match 'Collect Intune again' -Because 'a new collection reads Old loose again'
+
+        # Two whose targets are of a kind not known: each restriction is to be checked, not "the restriction".
+        $kind2 = & $script:Single 'windows' @{ Id = 'k2'; DisplayName = 'Kind loose 2'; Priority = 3; Targets = @('unknown'); windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }; $kind2.Remove('Assignments')
+        $r = & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @($shut, $kind, $kind2) }
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match "Check each restriction's assignments and priority in Intune\."
+        $r.reason | Should -Not -Match 'Collect Intune again' -Because 'a new collection reads the same targets'
+
+        # One alone keeps the singular.
+        $r = & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @($shut, $kind) }
+        $r.reason | Should -Match 'A platform restriction in 09-intune-enrollment-restrictions\.json says otherwise than the rest'
+        $r.reason | Should -Match "Check the restriction's assignments and priority in Intune\."
+    }
+}
