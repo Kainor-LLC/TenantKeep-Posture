@@ -159,7 +159,8 @@ These need no new permission or role. Entra, both on Graph beta under permission
 identity credentials of each app registration (Application.Read.All), and the rule processing status of each dynamic
 group (Directory.Read.All), read 20 groups to a batch request since Microsoft returns the status only for a group read
 by itself. Exchange: the management role assignments of applications (RBAC for Applications), with the scope of each,
-through the same cmdlet the role assignment policies are read with. Azure: the tenant's subscription policy
+through the same cmdlet the role assignment policies are read with, and the application access policies (which app each
+restricts to a group or denies one, without its description). Azure: the tenant's subscription policy
 (Microsoft.Subscription/policies/default), which Microsoft's page on subscription policies says every user can read;
 the exempted users in it are not read. Azure, on the same Reader role: the user-assigned managed identities, listed by
 Resource Graph, and the federated identity credentials of each, one request per identity to

@@ -47,11 +47,20 @@ Describe 'Apps scoped by Exchange RBAC for Applications that hold an overlapping
         }
         $script:Grant = { param([string] $Permission, [string] $Principal = 'sp-arch', [string] $Name = 'Archiver') [ordered]@{ PrincipalDisplayName = $Name; PrincipalId = $Principal; PrincipalType = 'ServicePrincipal'; Permission = $Permission; CreatedDateTime = '2026-01-01T00:00:00Z' } }
         $script:ExoGrant = { param([string] $Permission, [string] $Principal = 'sp-arch') [ordered]@{ Resource = 'Office 365 Exchange Online'; PrincipalDisplayName = 'Archiver'; PrincipalId = $Principal; PrincipalType = 'ServicePrincipal'; Permission = $Permission; CreatedDateTime = '2026-01-01T00:00:00Z' } }
-        # The files EM-050 reads. -Without leaves files out; -ExoGrants are the grants on Office 365 Exchange Online.
+        # One Exchange application access policy, as the collector writes it (Get-ApplicationAccessPolicy). A property
+        # named in -Drop is left out of the row, as the collector leaves out what Exchange did not send.
+        $script:Policy = {
+            param([string] $AccessRight, [string] $AppId = 'app-arch', [string] $ScopeName = 'Archive staff', [string[]] $Drop = @())
+            $row = [ordered]@{ AppId = $AppId; AccessRight = $AccessRight; ScopeName = $ScopeName; ScopeIdentity = $ScopeName }
+            foreach ($d in $Drop) { $row.Remove($d) }
+            $row
+        }
+        # The files EM-050 reads. -Without leaves files out; -ExoGrants are the grants on Office 365 Exchange Online;
+        # -Policies the application access policies (none by default: the read was made and found none).
         $script:JudgeApps = {
-            param([object[]] $Assignments, [object[]] $Grants = @(), [object[]] $ExoGrants = @(), [string[]] $Without = @())
+            param([object[]] $Assignments, [object[]] $Grants = @(), [object[]] $ExoGrants = @(), [string[]] $Without = @(), [object[]] $Policies = @(), [object[]] $Sps = $script:Sps)
             # Another Exchange file, so that the email domain is judged when the one EM-050 reads is left out.
-            $files = @{ 'exo-01-orgconfig' = @{ Name = 'contoso.example' }; 'exo-08-app-role-assignments' = @($Assignments); '10-graph-app-permissions' = @($Grants); '10-exchange-sharepoint-app-permissions' = @($ExoGrants); '10-service-principals' = $script:Sps }
+            $files = @{ 'exo-01-orgconfig' = @{ Name = 'contoso.example' }; 'exo-08-app-role-assignments' = @($Assignments); '10-graph-app-permissions' = @($Grants); '10-exchange-sharepoint-app-permissions' = @($ExoGrants); '10-service-principals' = @($Sps); 'exo-08-app-access-policies' = @($Policies) }
             foreach ($f in $Without) { $files.Remove($f) }
             (& $script:JudgeFiles 'email' $files)['EM-050']
         }
@@ -82,19 +91,116 @@ Describe 'Apps scoped by Exchange RBAC for Applications that hold an overlapping
         $r.affected[0].detail | Should -Match 'Archive mailboxes'
     }
 
-    It 'says the tenant-wide grant holds in Entra, and that an application access policy could limit it, on <What>' -ForEach @(
+    It 'says the tenant-wide grant reaches every mailbox, and that no application access policy limits it, on <What>' -ForEach @(
         @{ What = 'Microsoft Graph'; Grant = 'Mail.Read'; Exo = $null; Detail = 'Mail.Read on Microsoft Graph' }
         @{ What = 'Office 365 Exchange Online'; Grant = $null; Exo = 'full_access_as_app'; Detail = 'full_access_as_app on Office 365 Exchange Online' }
     ) {
-        # Application access policies are not read (Get-ApplicationAccessPolicy), so the detail cannot say the grant
-        # reaches every mailbox: it says what was read, and that a policy it did not read could limit the grant.
+        # The application access policies were read (an empty list: none), so the detail can say the grant reaches every mailbox.
         $grants = @($(if ($Grant) { & $script:Grant $Grant }))
         $exo = @($(if ($Exo) { & $script:ExoGrant $Exo }))
         $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) $grants $exo
         $r.status | Should -Be 'fail' -Because $r.reason
         $said = [string]$r.affected[0].detail
-        $said | Should -Match ([regex]::Escape("holds $Detail in Entra, for every mailbox unless an application access policy limits it (not read)"))
-        $said | Should -Not -Match 'holds for every mailbox'
+        $said | Should -Match ([regex]::Escape("holds $Detail in Entra, for every mailbox; no application access policy limits it"))
+        $said | Should -Not -Match 'not read'
+    }
+
+    Context 'Exchange application access policies, which limit only the grants in Entra' {
+        It 'passes an app whose overlapping Graph grant an application access policy restricts to a group, for <Grant>' -ForEach @(
+            @{ Grant = 'Mail.Read'; Role = 'Application Mail.Read' }
+            @{ Grant = 'Mail.ReadWrite'; Role = 'Application Mail.Read' }
+            @{ Grant = 'Calendars.ReadWrite'; Role = 'Application Calendars.Read' }
+            @{ Grant = 'Contacts.Read'; Role = 'Application Contacts.Read' }
+            @{ Grant = 'MailboxSettings.ReadWrite'; Role = 'Application MailboxSettings.Read' }
+            @{ Grant = 'Mail.Send'; Role = 'Application Mail Full Access' }
+        ) {
+            # RestrictAccess: the app reaches only the members of the policy's group, so the Entra grant no longer reaches every mailbox.
+            $r = & $script:JudgeApps @((& $script:Assignment $Role)) @((& $script:Grant $Grant)) -Policies @((& $script:Policy 'RestrictAccess'))
+            $r.status | Should -Be 'pass' -Because $r.reason
+        }
+
+        It 'matches the policy to the app by its application id, whatever its case, and also when the assignment names the app by that id' {
+            (& $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'restrictaccess' 'APP-ARCH'))).status | Should -Be 'pass'
+            (& $script:JudgeApps @((& $script:Assignment 'Application Mail.Read' 'app-arch')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'RestrictAccess'))).status | Should -Be 'pass'
+        }
+
+        It 'passes when the app has a policy that restricts it and one that denies it a group' {
+            # Microsoft's order: a deny wins for its group, and any restrict leaves only the restricted group's members.
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'RestrictAccess'), (& $script:Policy 'DenyAccess' 'app-arch' 'Board'))
+            $r.status | Should -Be 'pass' -Because $r.reason
+        }
+
+        It 'fails an app whose only policy denies it a group, since it still reaches every other mailbox, and says so' {
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'DenyAccess' 'app-arch' 'Board'))
+            $r.status | Should -Be 'fail' -Because $r.reason
+            $r.affected[0].detail | Should -Match 'only denies it the mailboxes in Board'
+        }
+
+        It 'fails an app when the restricting policy is for <What>' -ForEach @(
+            @{ What = 'another app'; AppId = 'app-rep' }
+            @{ What = 'every app (*), which is not counted (verify)'; AppId = '*' }
+        ) {
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'RestrictAccess' $AppId))
+            $r.status | Should -Be 'fail' -Because $r.reason
+        }
+
+        It 'says a policy for every app (*) was not counted, rather than that no policy limits the app' {
+            # Microsoft's New-ApplicationAccessPolicy page allows * for all applications and Maester counts it; this check
+            # keeps the stricter fail (verify), and the detail must not state that no policy limits the app.
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'RestrictAccess' '*'))
+            $r.status | Should -Be 'fail' -Because $r.reason
+            $r.affected[0].detail | Should -Match ([regex]::Escape('for every mailbox; no application access policy names it, and a policy for every app (*) is not counted'))
+            $r.affected[0].detail | Should -Not -Match 'no application access policy limits it'
+        }
+
+        It 'keeps a restricted app on the list for <Detail>, which an application access policy is not counted as limiting' -ForEach @(
+            @{ Role = 'Application Mail.Read'; Grant = $null; Exo = 'full_access_as_app'; Detail = 'full_access_as_app' }
+            @{ Role = 'Application MailboxItem.Read'; Grant = 'MailboxItem.Read.All'; Exo = $null; Detail = 'MailboxItem.Read.All' }
+        ) {
+            # Microsoft lists the Graph mail, calendar, contacts and mailbox settings permissions as those a policy limits.
+            # Whether it limits full_access_as_app (EWS) its pages disagree, so the stricter reading is kept (verify).
+            $grants = [System.Collections.Generic.List[object]]::new(); $grants.Add((& $script:Grant 'Mail.Read'))
+            if ($Grant) { $grants.Add((& $script:Grant $Grant)) }
+            $exo = @($(if ($Exo) { & $script:ExoGrant $Exo }))
+            $r = & $script:JudgeApps @((& $script:Assignment $Role)) $grants.ToArray() $exo -Policies @((& $script:Policy 'RestrictAccess'))
+            $r.status | Should -Be 'fail' -Because $r.reason
+            $r.affected[0].detail | Should -Match ([regex]::Escape($Detail))
+            $r.affected[0].detail | Should -Not -Match 'Mail\.Read on' -Because 'the policy limits the Mail.Read grant'
+            $r.affected[0].detail | Should -Match 'an application access policy is not counted as limiting'
+        }
+
+        It 'has no answer without the policies where a policy could limit every grant found' {
+            $none = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Without 'exo-08-app-access-policies'
+            $none.status | Should -Be 'notEvaluated' -Because $none.reason
+            $none.reason | Should -Match 'exo-08-app-access-policies'
+            $none.reason | Should -Match 'Archiver'
+        }
+
+        It 'keeps a fail without the policies where a grant found is one no policy is counted as limiting, and says what it could not judge' {
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read'), (& $script:Assignment 'Application Mail.Read' 'sp-rep')) @((& $script:Grant 'Mail.Read' 'sp-rep' 'Reports')) @((& $script:ExoGrant 'full_access_as_app')) -Without 'exo-08-app-access-policies'
+            $r.status | Should -Be 'fail' -Because $r.reason
+            @($r.affected).Count | Should -Be 1
+            $r.affected[0].name | Should -Match 'Archiver'
+            "$($r.judgedOnPart)" | Should -Match 'exo-08-app-access-policies'
+            "$($r.judgedOnPart)" | Should -Match 'Reports'
+        }
+
+        It 'has no answer when <What>' -ForEach @(
+            @{ What = 'a policy for the app does not say whether it restricts or denies'; Policies = { , @(& $script:Policy 'RestrictAccess' -Drop 'AccessRight') }; Sps = $null; Match = 'restricts or denies' }
+            @{ What = 'a policy does not say which app it is for'; Policies = { , @(& $script:Policy 'RestrictAccess' -Drop 'AppId') }; Sps = $null; Match = 'which app' }
+            @{ What = 'the app''s service principal does not say its application id, and a policy restricts some app'; Policies = { , @(& $script:Policy 'RestrictAccess' 'app-rep') }; Sps = @(@{ Id = 'sp-arch'; DisplayName = 'Archiver' }, @{ Id = 'sp-rep'; AppId = 'app-rep'; DisplayName = 'Reports' }); Match = 'application id' }
+        ) {
+            $sps = $(if ($Sps) { $Sps } else { $script:Sps })
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies (& $Policies) -Sps $sps
+            $r.status | Should -Be 'notEvaluated' -Because $r.reason
+            $r.reason | Should -Match $Match
+        }
+
+        It 'judges an app whose service principal does not say its application id where no policy restricts any app' {
+            $sps = @(@{ Id = 'sp-arch'; DisplayName = 'Archiver' })
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'DenyAccess' 'app-rep')) -Sps $sps
+            $r.status | Should -Be 'fail' -Because $r.reason
+        }
     }
 
     It 'counts only full_access_as_app among the permissions on Office 365 Exchange Online, for <Role> beside <Exo>' -ForEach @(
@@ -239,11 +345,13 @@ Describe 'The reads the two checks rest on' {
             Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
             Mock -ModuleName TenantKeep.Posture Test-PostureExoSession { $true }
             Mock -ModuleName TenantKeep.Posture Resolve-PostureDnsRecord { @() }
-            # Every cmdlet answers from the fixture. TKP_TEST_APPRBAC=refused: the read of the applications' assignments is refused.
+            # Every cmdlet answers from the fixture. TKP_TEST_APPRBAC=refused: the read of the applications' assignments is refused;
+            # policies-refused: the read of the application access policies is.
             Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand {
                 . $env:TKP_EXO_FIXTURE
                 $p = $(if ($PesterBoundParameters.ContainsKey('Parameters')) { $PesterBoundParameters['Parameters'] } else { @{} })
                 if ($Name -eq 'Get-ManagementRoleAssignment' -and $p['RoleAssigneeType'] -eq 'ServicePrincipal' -and $env:TKP_TEST_APPRBAC -eq 'refused') { throw 'Access denied: the role assignments of applications' }
+                if ($Name -eq 'Get-ApplicationAccessPolicy' -and $env:TKP_TEST_APPRBAC -eq 'policies-refused') { throw 'Access denied: the application access policies' }
                 $items = @(Get-ExchangeFixtureObject -Name $Name -Parameters $p)
                 if ($PesterBoundParameters.ContainsKey('OnItem')) { foreach ($i in $items) { & $PesterBoundParameters['OnItem'] $i }; return }
                 $items
@@ -279,6 +387,24 @@ Describe 'The reads the two checks rest on' {
             $em = @($run.results | Where-Object { $_.id -eq 'EM-050' })[0]
             $em.status | Should -Be 'notEvaluated'
             $em.reason | Should -Match 'exo-08-app-role-assignments'
+        }
+        It 'reads the application access policies and writes each with its app, access right and group, leaving out what Exchange did not send' {
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-ApplicationAccessPolicy' } -Scope Context
+            $rows = @(Get-Content -Raw -LiteralPath (Join-Path $script:ExoRun.Folder 'exo-08-app-access-policies.json') | ConvertFrom-Json -AsHashtable)
+            @($rows | ForEach-Object { "$($_['AppId'])|$($_['AccessRight'])|$($_['ScopeName'])" }) | Should -Be @('app-fixture-1|RestrictAccess|Finance staff', 'app-fixture-2|DenyAccess|Board')
+            $rows[0]['ScopeIdentity'] | Should -Be 'Finance staff'
+            $rows[1].Contains('ScopeIdentity') | Should -BeFalse -Because 'a property Exchange did not send is left out, so it reads as unknown'
+            @($rows | Where-Object { $_.Contains('Description') }) | Should -BeNullOrEmpty -Because 'a policy''s description is free text the check does not need'
+            @($script:ExoRun.Errors | Where-Object { $_ -like 'Application access policies*' }) | Should -BeNullOrEmpty
+        }
+
+        It 'writes no policy file when that read is refused, and keeps the other reads' {
+            $env:TKP_TEST_APPRBAC = 'policies-refused'
+            try { $r = & $script:CollectExo 'exo-policies-refused' }
+            finally { Remove-Item Env:TKP_TEST_APPRBAC -ErrorAction SilentlyContinue }
+            @($r.Errors | Where-Object { $_ -like 'Application access policies ::*Access denied*' }).Count | Should -Be 1
+            Join-Path $r.Folder 'exo-08-app-access-policies.json' | Should -Not -Exist
+            Join-Path $r.Folder 'exo-08-app-role-assignments.json' | Should -Exist
         }
     }
 

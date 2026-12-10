@@ -44,10 +44,11 @@ clientMachineName identifier serviceAccount
 CredentialName ErrorMessage Expression Issuer Subject
 App CustomResourceScope RecipientAdministrativeUnitScope RecipientGroupScope RecipientOrganizationalUnitScope
 IdentityId IdentityName
+ScopeName ScopeIdentity
 '@), [System.StringComparer]::OrdinalIgnoreCase)
 
 $script:PostureNotNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
-AadDeviceId AADNonInteractiveUserSignInLogs AADServicePrincipalSignInLogs AccessId AccessPackageId accessToken
+AadDeviceId AADNonInteractiveUserSignInLogs AADServicePrincipalSignInLogs AccessId AccessPackageId AccessRight accessToken
 accessType AccountEnabled AccountNotDelegated AccountsFailed AccountsFailedOrMore AccountsPerReportOnlyPolicy
 AccountsPerSprayAddress Action ActionRequiredByDateTime Actions ActionType actionUnfinished actionUnknown ActionUrl
 actionWaiting ActionWhenThresholdReached ActivationAlertOtherRecipients ActivationAlertToAdmins

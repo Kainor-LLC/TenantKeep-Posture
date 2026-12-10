@@ -948,6 +948,8 @@ Write-Demo 'exo-08-role-assignment-policies' @(@{ Name = 'Default Role Assignmen
 Write-Demo 'exo-08-app-role-assignments' @(
     [ordered]@{ Name = 'Timesheet Export calendars'; Role = 'Application Calendars.Read'; App = (& $spId (Get-DemoId 'f7000000' 2)); RoleAssigneeName = 'Timesheet Export'; RoleAssigneeType = 'ServicePrincipal'; Enabled = $true; CustomResourceScope = 'Project managers'; RecipientAdministrativeUnitScope = $null; RecipientGroupScope = $null; RecipientOrganizationalUnitScope = $null }
 )
+# No application access policy: Fernquill limits its apps by RBAC for Applications alone (EM-050).
+Write-Demo 'exo-08-app-access-policies' @()
 
 # --- SharePoint, OneDrive, Teams ---------------------------------------------------------------------------------------------------
 $sites = [System.Collections.Generic.List[object]]::new()

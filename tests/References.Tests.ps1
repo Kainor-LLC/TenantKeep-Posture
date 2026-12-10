@@ -217,7 +217,6 @@ Describe 'Public references the catalog is measured against' {
             'ORCA.226' = 'Get-SafeLinksRule'; 'ORCA.227' = 'Get-SafeAttachmentRule'
             'MT.1099' = 'dataProcessorServiceForWindowsFeaturesOnboarding'
             'MT.1080' = 'does not make this query'
-            'MT.1058' = 'Get-ApplicationAccessPolicy'
         }
         InModuleScope TenantKeep.Posture -Parameters @{ Needs = $needs } {
             param($Needs)
@@ -233,8 +232,21 @@ Describe 'Public references the catalog is measured against' {
         $collectors = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
         $read = @(Get-ChildItem -LiteralPath $collectors -Filter 'Invoke-Posture*Collection.ps1')
         $read.Count | Should -BeGreaterThan 5
-        foreach ($name in 'Get-SafeLinksRule', 'Get-SafeAttachmentRule', 'Get-ApplicationAccessPolicy', 'dataProcessorServiceForWindowsFeaturesOnboarding') {
+        foreach ($name in 'Get-SafeLinksRule', 'Get-SafeAttachmentRule', 'dataProcessorServiceForWindowsFeaturesOnboarding') {
             @($read | Select-String -SimpleMatch $name).Count | Should -Be 0 -Because "a collector that reads $name makes its Maester test due a check"
+        }
+    }
+
+    It 'keeps MT.1058 planned now that the Exchange collector reads the application access policies, and says what is collected' {
+        # The read came for EM-050. MT.1058's check is still to be written: it accepts RBAC for Applications as well as
+        # a policy, which Maester does not, so the test stays planned and its note names the files it would read.
+        @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private') -Filter 'Invoke-PostureExchangeCollection.ps1' | Select-String -SimpleMatch 'Get-ApplicationAccessPolicy').Count | Should -BeGreaterThan 0
+        InModuleScope TenantKeep.Posture {
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @($maester.items | Where-Object { $_.id -eq 'MT.1058' })[0]
+            $item.reason | Should -Be 'planned'
+            $item.note | Should -Match 'exo-08-app-access-policies\.json from Get-ApplicationAccessPolicy'
+            $item.note | Should -Not -Match 'no collector reads'
         }
     }
 

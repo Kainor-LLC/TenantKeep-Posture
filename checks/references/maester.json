@@ -932,7 +932,7 @@
     },
     "MT.1058": {
       "reason": "planned",
-      "note": "Maester fails a service principal granted a Microsoft Graph mail, mailbox settings, calendar or contacts application permission whose app has no Exchange application access policy that restricts it (Get-ApplicationAccessPolicy, RestrictAccess; from 3.0 a DenyAccess policy no longer counts). The check planned for it accepts either way of scoping such an app: an application access policy, or RBAC for Applications, which Microsoft now recommends in their place (verify). A tenant scoped only by RBAC for Applications passes that check and fails Maester, so the test stays planned. The grants are collected (10-graph-app-permissions.json, 10-service-principals.json); no collector reads Get-ApplicationAccessPolicy or the RBAC for Applications assignments yet."
+      "note": "Maester fails a service principal granted a Microsoft Graph mail, mailbox settings, calendar or contacts application permission whose app has no Exchange application access policy that restricts it (Get-ApplicationAccessPolicy, RestrictAccess; from 3.0 a DenyAccess policy no longer counts). The check planned for it accepts either way of scoping such an app: an application access policy, or RBAC for Applications, which Microsoft now recommends in their place (verify). A tenant scoped only by RBAC for Applications passes that check and fails Maester, so the test stays planned. The grants, the application access policies and the RBAC for Applications assignments are collected (10-graph-app-permissions.json, 10-service-principals.json, exo-08-app-access-policies.json from Get-ApplicationAccessPolicy, exo-08-app-role-assignments.json); the check is not written yet."
     },
     "MT.1071": {
       "reason": "outOfScope",

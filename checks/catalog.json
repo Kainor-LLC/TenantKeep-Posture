@@ -1,11 +1,19 @@
 {
-  "version": "2026.12.0",
+  "version": "2026.12.1",
   "attack": {
     "version": "20.1",
     "domain": "enterprise-attack"
   },
   "description": "TenantKeep Posture check catalog. One file per domain. Copyright (c) 2026 Kainor LLC; the catalog text, logic and framework mappings are the protected part of the product (LICENSE.md). domains: every domain in report order with its label; the report, the findings export and the public catalog page read it, so a new domain is data only. attack: the MITRE ATT&CK release the checks' technique ids are checked against; build.ps1 -Task AttackData writes checks/attack.json from that release and refuses any other. changes: one entry per catalog version whose checks changed meaning, with the checks that can move for a tenant that did not change and why; the trend reads it so a result that moved with the catalog is not called a new failure or a fix.",
   "changes": [
+    {
+      "version": "2026.12.1",
+      "date": "2026-12-07",
+      "summary": "EM-050 reads Exchange application access policies, with a new Exchange read under the roles the module already asks for. An evidence folder collected before this version has no answer for an app whose overlap a policy could limit until Exchange is collected again.",
+      "checks": {
+        "EM-050": "Reads Exchange application access policies: an app whose Microsoft Graph mail, calendar, contacts or mailbox settings permission a policy restricts to a group is no longer listed, one whose only policy denies it a group still is, and full_access_as_app and a policy for every app are not counted as limited. Needs an Exchange collection made with this version or later; without the policies, such an overlap has no answer."
+      }
+    },
     {
       "version": "2026.12.0",
       "date": "2026-11-26",

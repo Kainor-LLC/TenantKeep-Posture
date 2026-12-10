@@ -730,6 +730,18 @@
     },
     {
       "collector": "Exchange",
+      "match": "^Application access policies$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "note": "Get-ApplicationAccessPolicy: which apps a policy restricts to a group or denies one, for EM-050. Expected to be readable under Global Reader like the other Exchange Get cmdlets, not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
       "match": "^(Tenant Allow/Block List|IRM configuration)$",
       "roles": [
         "Global Reader"
