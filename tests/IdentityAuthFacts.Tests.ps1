@@ -615,6 +615,24 @@ Describe 'AU-017 reads the groups the authentication methods name as Maester rea
         (& $script:Au017 (& $script:GroupsDir 'none' @() @())).status | Should -Be 'pass' -Because 'the beta policy names no group at all'
     }
 
+    # M148: Graph's beta policy lists the Password method with no includeTargets, by design: Microsoft documents
+    # passwordAuthenticationMethodConfiguration with excludeTargets alone, applying tenant-wide. The collector writes
+    # it as the method alone. That names no group, so it is no gap.
+    It 'reads the Password method, which Microsoft documents without targets, as naming no group' {
+        $everyone = @('Fido2', 'MicrosoftAuthenticator', 'Sms', 'TemporaryAccessPass', 'HardwareOath', 'SoftwareOath', 'Voice') | ForEach-Object { & $script:Target $_ 'all_users' }
+        $r = & $script:Au017 (& $script:GroupsDir 'password' @(@{ targetType = 'group'; id = 'all_users' }) @(@($everyone) + @([ordered]@{ Method = 'Password' }) + @(& $script:Target 'Email' 'all_users')))
+        $r.status | Should -Be 'pass' -Because "the Password method has no targets to name a group with ($($r.reason))"
+        # Beside a group that is gone it fails as before, with nothing said of the Password method.
+        $r = & $script:Au017 (& $script:GroupsDir 'password-gone' @() @((& $script:Target 'Fido2' $script:Gone), [ordered]@{ Method = 'Password' }))
+        $r.status | Should -Be 'fail'
+        [string]$r.reason | Should -Not -Match 'does not say which group'
+        # Another method without targets is still no answer, and the reason does not promise that collecting again helps.
+        $r = & $script:Au017 (& $script:GroupsDir 'other-no-targets' @() @((& $script:Target 'Fido2' $script:Kept), [ordered]@{ Method = 'Email' }))
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'does not say which group'
+        $r.reason | Should -Not -Match 'Collect Entra again'
+    }
+
     It 'fails a group that no longer exists, in a method only the beta policy lists' {
         $r = & $script:Au017 (& $script:GroupsDir 'gone-beta' @(@{ targetType = 'group'; id = $script:Kept }) @((& $script:Target 'Fido2' $script:Kept), (& $script:Target 'QRCodePin' $script:Gone)))
         $r.status | Should -Be 'fail' -Because 'Maester reads the beta policy, which carries methods the v1.0 one does not'

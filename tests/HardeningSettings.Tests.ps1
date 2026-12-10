@@ -465,6 +465,15 @@ Describe 'Directory and sign-in settings (catalog 2026.11.3)' {
         $none = (& $script:Judge 'identity' (& $script:Identity (& $script:Authz)))['ID-036']
         $none.status | Should -Be 'notEvaluated'
         $none.reason | Should -Match 'no consent settings object'
+        $none.reason | Should -Match 'Entra admin center'
+        # M148: a live tenant's consent settings object carried the risky-app and admin consent request values and no
+        # EnableGroupSpecificConsent. The object is there, so the reason does not say it is not, and no Microsoft page
+        # read states a default for the missing value, so there is no answer.
+        $without = (& $script:Judge 'identity' (& $script:Identity (& $script:Authz) @((& $script:Consent @{ BlockUserConsentForRiskyApps = 'true'; EnableAdminConsentRequests = 'true' }))))['ID-036']
+        $without.status | Should -Be 'notEvaluated'
+        $without.reason | Should -Not -Match 'no consent settings object'
+        $without.reason | Should -Match 'EnableGroupSpecificConsent'
+        $without.reason | Should -Match 'Entra admin center'
     }
 
     It 'ID-032 and ID-039 read the Microsoft 365 group settings, with Microsoft''s defaults where there are none' {

@@ -291,8 +291,16 @@ function Get-PostureAuthFact {
         # An empty id is no id: the v1.0 rows above carry one for a target the policy gave none. A row without one could
         # name a deleted group, so nothing missing among the others is no answer; a group known to be missing fails.
         $unsaidSay = 'A method in the authentication methods policy, or one of its targets, does not say which group it names'
+        # The Password method has no include targets: Microsoft documents passwordAuthenticationMethodConfiguration
+        # (Graph beta, read 2026-12-10) with excludeTargets alone, applying tenant-wide, and Graph sends it so (a live
+        # tenant, 2026-12-10). Its row, the method alone with no Id, names no group. One that carries an Id is read
+        # like any other.
+        $targetRows = @($targetRows | Where-Object { -not ($null -ne $_ -and [string](& $v $_ 'Method') -eq 'Password' -and -not (Test-PostureRowPresent @($_) 'Id')) })
         $saidRows = @($targetRows | Where-Object { (Test-PostureRowValue @($_) 'Id') -and [string](& $v $_ 'Id') -ne '' })
         $unsaid = @($targetRows).Count -gt $saidRows.Count
+        # Collecting again helps only a run that has the v1.0 policy alone: a new run reads the beta one. Graph sends
+        # the beta policy the same way again.
+        $unsaidNext = $(if ($targetSource -eq 'v1.0') { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } else { 'Graph sent it so; check the targets of each method in the Entra admin center (Authentication methods, Policies).' })
         $named = [ordered]@{}; $notGroup = @{}
         foreach ($row in $saidRows) {
             $gid = [string](& $v $row 'Id')
@@ -307,12 +315,12 @@ function Get-PostureAuthFact {
         if ($null -eq $found) { $notEvaluated['AU-017'] = '07-groups was not collected (the Entra collector), so the groups the authentication methods name cannot be looked up.' }
         else {
             $gone = @($groupIds | Where-Object { -not $found.ContainsKey($_) })
-            if ($gone.Count -eq 0 -and $unsaid) { $notEvaluated['AU-017'] = "$unsaidSay. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+            if ($gone.Count -eq 0 -and $unsaid) { $notEvaluated['AU-017'] = "$unsaidSay. $unsaidNext" }
             elseif ($gone.Count -eq 0 -and $targetSource -eq 'v1.0') {
                 $notEvaluated['AU-017'] = "Every group the v1.0 authentication methods policy names exists, but that policy leaves out the methods only the beta policy lists. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
             }
             else {
-                if ($unsaid) { $notes['AU-017'] = "$unsaidSay, so another group may be missing too. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+                if ($unsaid) { $notes['AU-017'] = "$unsaidSay, so another group may be missing too. $unsaidNext" }
                 $facts.authMethodGroupsMissing = $gone.Count
                 $affected.authMethodGroupsMissing = @($gone | ForEach-Object { [ordered]@{ name = $_; detail = "named by $(@($named[$_]) -join ', ') in the authentication methods policy; no such $(if ($notGroup.ContainsKey($_)) { 'group or user' } else { 'group' }) in the directory. A group created after the groups were read can show here until the next full collection." } })
             }

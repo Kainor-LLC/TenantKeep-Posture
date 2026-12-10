@@ -59,12 +59,48 @@ Describe 'Audit retention where the licence allows a policy (PV-001)' {
         $f.facts.auditRetentionOk | Should -BeNullOrEmpty
         $r = & $script:Judge $dir 'PV-001'
         $r.status | Should -Be 'notEvaluated' -Because 'not knowing the licence is not "no policy expected"'
+        # The reason says what is not known and what settles it, not that the evidence is from an older version.
+        $r.reason | Should -Match 'Audit \(Premium\)'
+        $r.reason | Should -Match 'New-PostureProfile -Licenses'
+        $r.reason | Should -Not -Match 'older version'
         # A plan carried under a suffixed name (a government cloud's) is one the subscriptions cannot show.
         $dir = & $script:Folder 'pv001-suffixed' @{ 'exo-01-audit-config' = $script:Audit; 'pv-05-audit-retention-policies' = @(); '01-subscribed-skus' = @(& $script:Sku 'SPB' @('AAD_PREMIUM', 'M365_ADVANCED_AUDITING_GOV')) }
         (& $script:Purview $dir).facts.auditRetentionOk | Should -BeNullOrEmpty
         # A retention policy that exists passes whatever the licence.
         $dir = & $script:Folder 'pv001-policy' @{ 'exo-01-audit-config' = $script:Audit; 'pv-05-audit-retention-policies' = @(@{ Name = 'Year'; RetentionDuration = 'TwelveMonths' }) }
         (& $script:Purview $dir).facts.auditRetentionOk | Should -BeTrue
+    }
+}
+
+Describe 'Audit retention beside an add-on the report does not know (PV-001, M148)' {
+    # Business Premium with an add-on whose part number the report does not know. From the subscriptions the
+    # provider asks for Audit (Premium)'s own plan, which none carries, so no retention policy is expected. A profile
+    # made from them records E5 as not known, which an unknown part number leaves not known, so there is no answer,
+    # and the reason says which licence and how to settle it.
+    BeforeAll {
+        $script:AddOn = & $script:Sku 'UNLISTED_SERVER_ADDON' @('UNLISTED_SERVER_PLAN')
+        $script:Detected = @{ present = $true; licenses = @('BusinessPremium', 'P1', 'Intune', 'MDO1', 'IP1'); licensesUnknown = @{ SAM = @(); E3 = @('UNLISTED_SERVER_ADDON'); E5 = @('UNLISTED_SERVER_ADDON'); EntraSuite = @('UNLISTED_SERVER_ADDON') } }
+    }
+
+    It 'expects no retention policy from the subscriptions, and says what the profile cannot tell' {
+        $dir = & $script:Folder 'pv001-addon' @{ 'exo-01-audit-config' = $script:Audit; 'pv-05-audit-retention-policies' = @(); '01-subscribed-skus' = @($script:Spb, $script:AddOn) }
+        (& $script:Purview $dir).facts.premiumAuditExpected | Should -BeFalse
+        (& $script:Judge $dir 'PV-001').status | Should -Be 'pass'
+        $f = & $script:Purview $dir $script:Detected
+        $f.facts.auditRetentionOk | Should -BeNullOrEmpty -Because 'a suite the report does not know may be E5 under a name of its own'
+        $f.notEvaluated['PV-001'] | Should -Match 'the profile records E5'
+        $f.notEvaluated['PV-001'] | Should -Not -Match 'older version'
+    }
+
+    It 'says the profile cannot tell when the subscriptions were not read, and never that the evidence is old' {
+        $dir = & $script:Folder 'pv001-profile-only' @{ 'exo-01-audit-config' = $script:Audit; 'pv-05-audit-retention-policies' = @() }
+        $f = & $script:Purview $dir $script:Detected
+        $f.facts.auditRetentionOk | Should -BeNullOrEmpty
+        $f.notEvaluated['PV-001'] | Should -Match 'E5'
+        $f.notEvaluated['PV-001'] | Should -Match 'New-PostureProfile'
+        # The audit log off fails whatever the licence: no reason takes that answer away.
+        $dir = & $script:Folder 'pv001-off' @{ 'exo-01-audit-config' = @{ UnifiedAuditLogIngestionEnabled = $false; AdminAuditLogEnabled = $true }; 'pv-05-audit-retention-policies' = @() }
+        (& $script:Purview $dir $script:Detected).notEvaluated.ContainsKey('PV-001') | Should -BeFalse
     }
 }
 

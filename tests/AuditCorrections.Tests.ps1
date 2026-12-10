@@ -348,6 +348,22 @@ Describe 'Phones and Defender state (EP-018, EP-046, EP-039, EP-020, EP-021, EP-
         (& $script:Def 'EP-020' @{ 'def-01-devices' = @(, (& $script:Device @{ SensorHealthState = 'NoSensorDataImpairedCommunication' })) }).status | Should -Be 'fail'
     }
 
+    # M148: advanced hunting's DeviceInfo writes the sensor state in words ("No sensor data", seen on a live tenant,
+    # 2026-12-10), where the machine API writes NoSensorData. Both are read; a state neither names is no answer, and
+    # its reason names it rather than asking for another collection, which would read it the same way.
+    It 'reads the sensor state as hunting writes it, in words, and names a state it does not know' {
+        $server = & $script:Device @{ DeviceId = 'b'; DeviceName = 'SRV'; OSPlatform = 'WindowsServer2025'; SensorHealthState = 'No sensor data'; AadDeviceId = '' }
+        $r = & $script:Def 'EP-020' @{ 'def-01-devices' = @((& $script:Device), $server) }
+        $r.status | Should -Be 'fail' -Because "a sensor that sends no data is not healthy ($($r.reason))"
+        @($r.affected.name) | Should -Be @('SRV')
+        (& $script:Def 'EP-019' @{ 'def-01-devices' = @((& $script:Device), $server) }).reason | Should -Not -Match 'does not say whether the device is onboarded'
+        foreach ($state in 'Impaired communications', 'Inactive') { (& $script:Def 'EP-020' @{ 'def-01-devices' = @(, (& $script:Device @{ SensorHealthState = $state })) }).status | Should -Be 'fail' -Because $state }
+        $odd = & $script:Def 'EP-020' @{ 'def-01-devices' = @((& $script:Device), (& $script:Device @{ DeviceId = 'c'; SensorHealthState = 'Misconfigured' })) }
+        $odd.status | Should -Be 'notEvaluated'
+        $odd.reason | Should -Match 'Misconfigured'
+        $odd.reason | Should -Not -Match 'Collect Defender again'
+    }
+
     It 'has no answer on the antivirus mode where no device said one' {
         $av = { param([string] $Mode) @{ DeviceId = "d$Mode"; DeviceName = 'PC'; AvMode = $Mode; AvIsSignatureUpToDate = 'True' } }
         (& $script:Def 'EP-021' @{ 'def-02-av-state' = @(, (& $av '0')) }).status | Should -Be 'pass'

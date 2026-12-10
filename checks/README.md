@@ -130,8 +130,10 @@ documentation, is listed here.
 - DEV-036: the unfiltered beta enrollment configuration list, on a live tenant (verify).
 - EM-008, EM-022: whether Secure Score counts a policy no enabled rule applies (verify). ORCA.103 does not: Maester
   3.0.0 makes it Informational (orcaClass.psm1:176), which the test passes.
-- EM-041: that Exchange Online accepts -EnableInternalSenderNotifications and -MakeDefault, and then lets the old
-  default policy be removed; and that a policy with the notice on carries it from an older configuration (verify).
+- EM-041: Exchange Online returned no EnableInternalSenderNotifications on a live tenant (2026-12-10), so with no
+  policy carrying it the check does not apply. That a policy with the notice on can carry it from an older
+  configuration, and that Exchange Online then accepts -EnableInternalSenderNotifications and -MakeDefault and lets the
+  old default policy be removed (verify).
 - EP-037, EP-038: that Graph honours `$select` on security/alerts_v2, sends assignedTo and classification as null rather
   than leaving them out, and answers a tenant without Defender for Endpoint (verify on a live run).
 - EP-052: what Defender for Identity records in remediationStatus when an account is contained by hand, and that v1.0

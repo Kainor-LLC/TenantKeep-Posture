@@ -62,7 +62,21 @@ function Get-PosturePurviewFact {
         $facts.auditRetentionPolicies = $(if ($null -ne $ret) { @(& $rows $ret).Count } else { 0 })
         $minMonths = 0
         if (-not [int]::TryParse([string]$t.minAuditRetentionMonths, [ref]$minMonths)) { $notEvaluated['PV-001'] = "The threshold minAuditRetentionMonths is set to '$($t.minAuditRetentionMonths)', which is not a whole number of months. Correct it in the baseline or the profile." }
-        elseif ($minMonths -le 0) { $facts.auditRetentionOk = $(if ($facts.auditRetentionPolicies -gt 0 -or $premiumAudit -eq $false) { $true } elseif ($premiumAudit -eq $true) { $false } else { $null }) }
+        elseif ($minMonths -le 0) {
+            $facts.auditRetentionOk = $(if ($facts.auditRetentionPolicies -gt 0 -or $premiumAudit -eq $false) { $true } elseif ($premiumAudit -eq $true) { $false } else { $null })
+            # No policy, and whether one is expected is not known: say which licence, why, and what settles it. Not
+            # when the audit log is off, which fails whatever the licence. Collecting again reads the same licences.
+            if ($null -eq $facts.auditRetentionOk -and $facts.unifiedAuditLogEnabled -ne $false) {
+                $why = $(
+                    if ($null -eq $heldLicence) { 'no profile names the tenant''s licences and 01-subscribed-skus.json was not read whole' }
+                    elseif ([string]$heldLicence.source -eq 'profile') {
+                        $unsure = @(@($heldLicence.cannotShow) | Where-Object { $_ -in 'E5', 'Purview', 'AuditPremium' } | Sort-Object -Unique)
+                        "the profile records $($unsure -join ' and ') as $(if ($unsure.Count -eq 1) { 'a licence' } else { 'licences' }) the subscriptions it was made from could not show"
+                    }
+                    else { '01-subscribed-skus.json carries a plan of Audit (Premium) under a name this report does not list, as a government cloud does' })
+                $notEvaluated['PV-001'] = "No audit retention policy is set, and whether one is expected is not known: whether the tenant holds Purview Audit (Premium) is not known, because $why. List AuditPremium in the profile if the tenant holds it, or the licences it does hold if not (New-PostureProfile -Licenses)."
+            }
+        }
         else {
             # thresholds.minAuditRetentionMonths (CISA's baseline, MS.SECURITYSUITE.5.2: retrievable for 12 months)
             # asks for a retention policy that keeps records that long, whatever the licence: without one, Audit

@@ -657,10 +657,14 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         # A mobile threat defense connector's PartnerUnresponsivenessThresholdInDays (Get-PostureMtdHeartbeat, read by the
         # devices and endpoint domains): not there, the check's own heartbeat limit stands (tests/MtdHeartbeat.Tests.ps1).
         $mtdThreshold = { param([string] $Read) $Read -in 'devices|09-intune-mde-connector|PartnerUnresponsivenessThresholdInDays', 'endpoint|09-intune-mde-connector|PartnerUnresponsivenessThresholdInDays' }
+        # An anti-malware policy's EnableInternalSenderNotifications (EM-041): Exchange Online does not return it, and
+        # Microsoft documents it for on-premises Exchange only, so with no policy carrying it EM-041 does not apply.
+        $onPremOnly = { param([string] $Read) $Read -eq 'email|exo-04-eop-malware|EnableInternalSenderNotifications' }
         $roleRows = { param([string] $Read) $Read -like '*|04-role-holders|Synced' -or $Read -like '*|04-role-assignments-active|PrincipalSynced' -or $Read -like '*|04-role-assignments-pim-eligible|PrincipalSynced' }
-        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notmatch '^(ca|azure|network)\|policies\|(conditions|grantControls|sessionControls)(\.|$)' -and $_ -notmatch '^(identity|email)\|policies\|conditions\.(clientAppTypes|platforms|locations|signInRiskLevels|userRiskLevels|insiderRiskLevels|authenticationFlows|devices)(\.|$)' -and $_ -ne 'ca|group-scope|members' -and -not (& $roleRows $_) -and -not (& $mtdThreshold $_) }) | Should -BeNullOrEmpty
+        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notmatch '^(ca|azure|network)\|policies\|(conditions|grantControls|sessionControls)(\.|$)' -and $_ -notmatch '^(identity|email)\|policies\|conditions\.(clientAppTypes|platforms|locations|signInRiskLevels|userRiskLevels|insiderRiskLevels|authenticationFlows|devices)(\.|$)' -and $_ -ne 'ca|group-scope|members' -and -not (& $roleRows $_) -and -not (& $mtdThreshold $_) -and -not (& $onPremOnly $_) }) | Should -BeNullOrEmpty
         @($script:Recorded.Marked) | Should -Contain 'azure|az-01-subscriptions|DetailRead'
         @($script:Recorded.Marked) | Should -Contain 'identity|04-role-holders|Synced'
+        @($script:Recorded.Marked) | Should -Contain 'email|exo-04-eop-malware|EnableInternalSenderNotifications'
         # How long a policy has been in report-only or off is counted from its modifiedDateTime.
         foreach ($id in 'CA-006', 'CA-014') { @(& $script:Of 'dependent' | Where-Object { $_.Check -eq $id -and $_.File -eq 'policies' -and $_.Path -eq 'modifiedDateTime' }).Count | Should -Be 1 -Because $id }
     }
@@ -691,7 +695,9 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
 
     # Every check the search finds. One that drops out is no longer held to the contract by any property of this tenant.
     # DEV-025 (the demo has no approval policy) and EP-049 (it has no policy with Disable Local Admin Merge) are not
-    # found: tests/IntuneHighestStandard.Tests.ps1 removes each property they depend on.
+    # found: tests/IntuneHighestStandard.Tests.ps1 removes each property they depend on. EM-041 is not found either: the
+    # one property it reads is marked -AbsentIsAnswer (Exchange Online does not return it, so with no policy carrying it
+    # the check does not apply), and tests/EmailFacts.Tests.ps1 holds it to that and to no answer on a mix (M148).
     It 'finds <_> depending on a property of a file' -ForEach @(
         'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-006', 'AU-008', 'AU-009', 'AU-010', 'AU-011', 'AU-012', 'AU-013', 'AU-014', 'AU-015', 'AU-016', 'AU-017',
         'AZ-001', 'AZ-002', 'AZ-003', 'AZ-004', 'AZ-005', 'AZ-006', 'AZ-008', 'AZ-009', 'AZ-010', 'AZ-011', 'AZ-012', 'AZ-014', 'AZ-016', 'AZ-022', 'AZ-023', 'AZ-026',
@@ -708,7 +714,7 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         'DEV-031', 'DEV-033', 'DEV-034', 'DEV-035', 'DEV-037', 'DEV-038', 'DEV-039', 'DEV-040', 'DEV-041', 'DEV-042', 'DEV-043', 'DEV-044', 'DEV-045', 'DEV-046', 'DEV-047', 'DEV-048', 'DEV-049', 'DEV-050',
         'EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-008', 'EM-009', 'EM-012', 'EM-014', 'EM-016', 'EM-017', 'EM-018', 'EM-019', 'EM-020',
         'EM-022', 'EM-023', 'EM-025', 'EM-026', 'EM-027', 'EM-028', 'EM-029', 'EM-030', 'EM-031', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037', 'EM-039', 'EM-040',
-        'EM-041', 'EM-042', 'EM-043', 'EM-044', 'EM-045', 'EM-046', 'EM-047', 'EM-048', 'EM-049', 'EM-050', 'EM-051',
+        'EM-042', 'EM-043', 'EM-044', 'EM-045', 'EM-046', 'EM-047', 'EM-048', 'EM-049', 'EM-050', 'EM-051',
         'EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-014', 'EP-015', 'EP-016', 'EP-018', 'EP-019', 'EP-020', 'EP-021', 'EP-022', 'EP-023', 'EP-024',
         'EP-025', 'EP-027', 'EP-028', 'EP-029', 'EP-031', 'EP-033', 'EP-034', 'EP-035', 'EP-036', 'EP-037', 'EP-038', 'EP-039', 'EP-040', 'EP-041', 'EP-042', 'EP-043', 'EP-046', 'EP-047', 'EP-048', 'EP-050', 'EP-051',
         'EP-052', 'EP-053', 'EP-054', 'EP-055', 'EP-058', 'EP-059', 'EP-060', 'EP-061', 'EP-062', 'EP-063', 'EP-064', 'EP-065', 'EP-066',

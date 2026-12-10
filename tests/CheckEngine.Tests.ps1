@@ -217,10 +217,14 @@ Describe 'Invoke-PostureCheckEvaluation' {
     }
 
     # R1-2: the subscriptions cannot show SAM (no service plan is known for it), nor a suite token while an enabled
-    # subscription's part number is one the report does not know. No check is gated on those.
+    # subscription's part number is one the report does not know. No check is gated on those. M148: except an add-on
+    # (Entra Suite) every licence of which needs a feature whose service plan no subscription carries: an add-on is
+    # sold under its own part number, never without those plans. A suite stays not known.
     It 'says which licences the subscriptions cannot show: <Case>' -ForEach @(
         @{ Case = 'SAM, always, and no suite token for known part numbers'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'O365_BUSINESS_ESSENTIALS'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_STANDARD'; provisioningStatus = 'Success' }) })); Cannot = @('SAM'); Can = @('E3', 'E5', 'EntraSuite') }
-        @{ Case = 'the suite tokens beside an education suite the report does not know'; Skus = @(@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium', 'EntraSuite'); Can = @('P2', 'Intune') }
+        @{ Case = 'the suite tokens beside an education suite the report does not know, whose plans could make them'; Skus = @(@{ skuPartNumber = 'M365EDU_A5_FACULTY_UNLISTED'; capabilityStatus = 'Enabled'; servicePlans = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'AAD_PREMIUM_P2', 'INTUNE_EDU', 'MDE_LITE', 'MDE_SMB', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'MIP_S_CLP1', 'MIP_S_CLP2', 'COMMUNICATIONS_DLP', 'M365_ADVANCED_AUDITING', 'EQUIVIO_ANALYTICS', 'MICROSOFT_COMMUNICATION_COMPLIANCE', 'INFORMATION_BARRIERS' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium'); Can = @('P2', 'Intune', 'EntraSuite') }
+        @{ Case = 'the suite tokens beside an education suite the report does not know, whatever its plans, and no add-on whose plans none carries'; Skus = @(@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium'); Can = @('P2', 'Intune', 'EntraSuite') }
+        @{ Case = 'an add-on the report does not know beside Business Premium'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @('AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }), (@{ skuPartNumber = 'UNLISTED_SERVER_ADDON'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'UNLISTED_SERVER_PLAN'; provisioningStatus = 'Success' }) })); Cannot = @('SAM', 'E3', 'E5', 'M365E5', 'O365E5'); Can = @('EntraSuite', 'BusinessPremium') }
         @{ Case = 'no suite token for an unknown part number that is suspended'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) })); Cannot = @('SAM'); Can = @('E3', 'E5') }
     ) {
         $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
@@ -272,6 +276,45 @@ Describe 'Invoke-PostureCheckEvaluation' {
         $by = @{}; foreach ($r in (Invoke-PostureChecks -Evidence $ev -Domain collaboration, copilot, experience, identity -OutputPath (Join-Path $ev 'out') -PassThru 6>$null 3>$null).results) { $by[[string]$r.id] = $r }
         foreach ($id in 'CL-008', 'CP-003', 'CP-007', 'CP-008', 'CP-010', 'UX-024') { [string]$by[$id].reason | Should -Not -Match '^Requires ' -Because "$id needs a licence the subscriptions cannot show" }
         $by['ID-002'].status | Should -Be 'notApplicable' -Because 'Entra ID P2 comes from a service plan, which the subscriptions do show'
+    }
+
+    # M148: an add-on the report does not know beside Business Premium left Entra Suite unknown, so the Global Secure
+    # Access checks, which need Internet Access or Entra Suite, had no answer instead of not applying. The plans say
+    # no subscription carries Internet Access, so no licence there can be Entra Suite. A profile made from those
+    # subscriptions recorded Entra Suite as not known; the subscriptions read whole now settle it.
+    It 'gates the Global Secure Access checks out beside an add-on the report does not know, from the subscriptions or a profile made from them' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        $plans = { param([string[]] $Names) @($Names | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }
+        ConvertTo-Json -InputObject @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(& $plans 'AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1') }), (@{ skuPartNumber = 'UNLISTED_SERVER_ADDON'; capabilityStatus = 'Enabled'; servicePlans = @(& $plans 'UNLISTED_SERVER_PLAN') })) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        $judge = {
+            param([string] $Folder, [string] $ProfilePath)
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $splat = @{ Evidence = $Folder; Domain = 'network'; OutputPath = (Join-Path $Folder 'out'); PassThru = $true }
+            if ($ProfilePath) { $splat.ProfilePath = $ProfilePath }
+            $by = @{}; foreach ($r in (Invoke-PostureChecks @splat 6>$null 3>$null).results) { $by[[string]$r.id] = $r }
+            $by
+        }
+        $plain = & $judge $ev ''
+        $plain['NET-001'].status | Should -Be 'notApplicable' -Because "no subscription carries Internet Access, so none is Entra Suite ($($plain['NET-001'].reason))"
+        $plain['NET-001'].reason | Should -Be 'Requires InternetAccess or EntraSuite.'
+        $made = Join-Path $ev 'profile-detected.json'
+        '{ "version": 1, "licenses": ["BusinessPremium", "P1", "Intune", "MDE1", "MDEBusiness", "MDO1", "IP1"], "licensesUnknown": { "SAM": [], "E3": ["UNLISTED_SERVER_ADDON"], "E5": ["UNLISTED_SERVER_ADDON"], "EntraSuite": ["UNLISTED_SERVER_ADDON"] } }' | Set-Content -LiteralPath $made
+        $byProfile = & $judge $ev $made
+        $byProfile['NET-001'].status | Should -Be 'notApplicable' -Because "the subscriptions read whole show Entra Suite is not held ($($byProfile['NET-001'].reason))"
+        # Without the subscriptions the profile's record stands: not known, so not gated.
+        $bare = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $bare | Out-Null
+        (& $judge $bare $made)['NET-001'].status | Should -Not -Be 'notApplicable' -Because 'nothing settles what the profile records as not known'
+        # A token the subscriptions show is held stays not known: the profile does not list it, and the profile is not read as saying it is missing.
+        $held = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            Clear-PostureEvidenceCache -Confirm:$false
+            Get-PostureHeldLicence -Evidence $Ev -OrgProfile @{ present = $true; licenses = @('P1'); licensesUnknown = @{ BusinessPremium = @('UNLISTED_SERVER_ADDON'); EntraSuite = @('UNLISTED_SERVER_ADDON'); E3 = @('UNLISTED_SERVER_ADDON') } }
+        }
+        @($held.cannotShow) | Should -Contain 'BusinessPremium'
+        @($held.cannotShow) | Should -Contain 'E3' -Because 'the subscriptions cannot show E3 either'
+        @($held.cannotShow) | Should -Not -Contain 'EntraSuite'
     }
 
     It 'takes the profile''s licences over the subscriptions, and counts a check gated on a licence as not applicable' {

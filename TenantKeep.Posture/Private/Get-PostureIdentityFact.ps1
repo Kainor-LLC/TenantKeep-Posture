@@ -1257,10 +1257,17 @@ function Get-PostureIdentityFact {
         $facts.groupCreationOpenToAll = [bool](-not $unified -or [string](& $v $unified 'EnableGroupCreation') -eq '' -or (& $isTrue (& $v $unified 'EnableGroupCreation')))
         $facts.guestsCanOwnGroups = [bool]($unified -and (& $isTrue (& $v $unified 'AllowGuestsToBeGroupOwner')))
         # ID-036: a group or team owner agreeing to an app that reads the group's data. The default for a tenant with
-        # no consent settings object is not one this check can state (verify), so it has no answer there.
+        # no consent settings object is not one this check can state (verify), so it has no answer there. Nor for an
+        # object without EnableGroupSpecificConsent: a live tenant's held the risky-app and admin consent request values
+        # alone (2026-12-10). No Microsoft page read states a default for it (verify): its pages set it explicitly
+        # (configure-risk-based-step-up-consent), and send a reader whose setting may have been granted otherwise to
+        # the group owner consent policies assigned to the default user role (manage-group-owner-consent-policies, both
+        # read 2026-12-10). Another collection reads the same object, so the admin center is what says.
         $consentSettings = & $settingsOf 'dffd5d46-495d-40a9-8e21-954ff55e198a'
         $ownerConsent = $(if ($consentSettings) { [string](& $v $consentSettings 'EnableGroupSpecificConsent') } else { '' })
-        if (-not $ownerConsent) { $notEvaluated['ID-036'] = 'The tenant has no consent settings object, so Microsoft''s default for group owner consent applies, and the collection does not say what that is.' }
+        $whereSaid = 'Check Group owner consent for apps accessing data in the Entra admin center (Enterprise apps, Consent and permissions, User consent settings).'
+        if (-not $ownerConsent -and -not $consentSettings) { $notEvaluated['ID-036'] = "The tenant has no consent settings object, so Microsoft's default for group owner consent applies, and the collection cannot read what that is. $whereSaid" }
+        elseif (-not $ownerConsent) { $notEvaluated['ID-036'] = "The tenant's consent settings object (Consent Policy Settings) does not carry EnableGroupSpecificConsent, and the collection cannot read what applies without it, so whether group owners can consent to apps is not known. $whereSaid" }
         else { $facts.groupOwnersCanConsent = [bool](& $isTrue $ownerConsent) }
     }
     # ID-035: a consent request Microsoft judges risky (an unverified publisher asking for more than basic permissions)

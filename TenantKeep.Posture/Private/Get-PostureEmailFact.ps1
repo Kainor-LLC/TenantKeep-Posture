@@ -314,12 +314,21 @@ function Get-PostureEmailFact {
     # how it is turned off there, is not known (verify on a tenant that has one). Every
     # policy is judged, presets and policies whose rule is off included, because the rules are not collected: stricter
     # than ORCA, which judges only the policies that apply. A policy that does not carry the setting cannot say.
+    # Exchange Online sends no EnableInternalSenderNotifications at all (Get-MalwareFilterPolicy on a live tenant,
+    # 2026-12-10, with the admin notices and the rest of the policy there), as Microsoft's page for the parameter says
+    # ("available only in on-premises Exchange", read 2026-12-10). So with no policy carrying it the notice is not one
+    # the tenant can set, and the check does not apply: -AbsentIsAnswer, which tests/PropertyContract.Tests.ps1 names.
+    # Some policies with it and some without is a shape not seen, and stays no answer.
     if ($null -eq $mw) { & $missing @('EM-041') 'exo-04-eop-malware' }
     else {
         $mwAll = @(& $rows $mw)
         $notifying = @($mwAll | Where-Object { (Get-PostureValue $_ 'EnableInternalSenderNotifications') -eq $true -or [string](Get-PostureValue $_ 'EnableInternalSenderNotifications') -eq 'True' })
         $facts.malwarePoliciesNotifyingInternalSenders = & $either (& $carry $mwAll 'EnableInternalSenderNotifications') $notifying.Count
         $affected.malwarePoliciesNotifyingInternalSenders = @($notifying | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'tells internal senders when their message held malware' } })
+        if ($mwAll.Count -gt 0 -and @($mwAll | Where-Object { Test-PostureValuePresent $_ 'EnableInternalSenderNotifications' -AbsentIsAnswer }).Count -eq 0) {
+            $facts.malwarePoliciesNotifyingInternalSenders = $null
+            $notApplicable['EM-041'] = 'No anti-malware policy carries the notice to internal senders: Exchange Online does not return that setting, and Microsoft documents its parameter, EnableInternalSenderNotifications, for on-premises Exchange only, so there is nothing here to turn off.'
+        }
     }
 
     # EM-046 (Zero Trust 41040): an allow entry of the Tenant Allow/Block List that an administrator made (the Tenant

@@ -45,7 +45,7 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 | No answer when a file it needs is missing: every file | 486 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
-| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 441 |
+| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 440 |
 | Read in part: no answer | 471 |
 | Read in part: findings stand, never passes | 23 |
 
@@ -376,7 +376,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EM-038 | No mail flow rule skips Safe Attachments or Safe Links | no | no | yes | no | no answer |
 | EM-039 | No individual senders on the anti-spam allowed list | no | no | yes | yes | no answer |
 | EM-040 | Remote domains do not allow automatic forwarding | SCuBA MS.EXO.1.1v2 | yes | yes | yes | no answer |
-| EM-041 | Anti-malware policies do not notify internal senders | Maester ORCA.110 | yes | yes | yes | no answer |
+| EM-041 | Anti-malware policies do not notify internal senders | Maester ORCA.110 | yes | yes | no | no answer |
 | EM-042 | Modern authentication is on for Exchange Online | Maester MT.1044 | yes | yes | yes | no answer |
 | EM-043 | Delicensing resiliency is on (more than 5,000 Exchange licences) | Maester MT.1083 | yes | no | yes | no |
 | EM-044 | Mail does not go out from the onmicrosoft.com domain | Maester MT.1074 | yes | partly | yes | no answer |
@@ -737,11 +737,11 @@ An any-of group of these checks has two or more files in the tenant, and the gro
 
 ID-004, ID-012, ID-059, ID-062, AU-017, DEV-023, EM-021, EM-044
 
-### Not on the property list (141)
+### Not on the property list (142)
 
 PropertyContract.Tests.ps1 does not find these depending on a property of a file in its tenant.
 
-ID-010, ID-019, ID-022, ID-028, ID-029, ID-032, ID-038, ID-039, ID-051, ID-052, ID-064, ID-073, AU-007, CA-026, CA-027, DEV-001, DEV-004, DEV-007, DEV-008, DEV-010, DEV-014, DEV-018, DEV-019, DEV-021, DEV-022, DEV-023, DEV-024, DEV-025, DEV-032, DEV-036, EP-001, EP-008, EP-009, EP-010, EP-011, EP-012, EP-013, EP-017, EP-026, EP-030, EP-032, EP-049, EP-056, EP-057, EM-010, EM-011, EM-013, EM-015, EM-021, EM-024, EM-033, EM-038, PV-003, PV-005, PV-007, PV-008, PV-009, PV-015, CL-006, CL-007, CL-015, CL-018, CP-002, CP-003, CP-008, CP-009, CP-010, CP-013, CP-014, CP-015, CP-016, CP-017, GV-005, GV-007, GV-008, GV-011, OP-001, OP-002, OP-003, OP-004, OP-006, OP-007, OP-008, UX-001, UX-002, UX-004, UX-005, UX-007, UX-010, UX-014, UX-015, UX-019, UX-023, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-007, AZ-013, AZ-015, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-024, AZ-025, AZ-030, AZ-042, AZ-057, HY-010, HY-019, HY-021, HY-034, HY-035
+ID-010, ID-019, ID-022, ID-028, ID-029, ID-032, ID-038, ID-039, ID-051, ID-052, ID-064, ID-073, AU-007, CA-026, CA-027, DEV-001, DEV-004, DEV-007, DEV-008, DEV-010, DEV-014, DEV-018, DEV-019, DEV-021, DEV-022, DEV-023, DEV-024, DEV-025, DEV-032, DEV-036, EP-001, EP-008, EP-009, EP-010, EP-011, EP-012, EP-013, EP-017, EP-026, EP-030, EP-032, EP-049, EP-056, EP-057, EM-010, EM-011, EM-013, EM-015, EM-021, EM-024, EM-033, EM-038, EM-041, PV-003, PV-005, PV-007, PV-008, PV-009, PV-015, CL-006, CL-007, CL-015, CL-018, CP-002, CP-003, CP-008, CP-009, CP-010, CP-013, CP-014, CP-015, CP-016, CP-017, GV-005, GV-007, GV-008, GV-011, OP-001, OP-002, OP-003, OP-004, OP-006, OP-007, OP-008, UX-001, UX-002, UX-004, UX-005, UX-007, UX-010, UX-014, UX-015, UX-019, UX-023, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-007, AZ-013, AZ-015, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-024, AZ-025, AZ-030, AZ-042, AZ-057, HY-010, HY-019, HY-021, HY-034, HY-035
 
 ### Not shown on a file read in part (76)
 

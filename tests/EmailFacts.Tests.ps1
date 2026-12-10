@@ -647,6 +647,20 @@ Describe 'Get-PostureEmailFact' {
             & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableInternalSenderNotifications = $false }, @{ Name = 'Old'; EnableFileFilter = $true })
             (& $script:Facts $d).facts.malwarePoliciesNotifyingInternalSenders | Should -BeNullOrEmpty -Because 'a policy that does not carry the setting cannot say'
         }
+
+        It 'does not apply where no policy carries the setting, as Exchange Online sends none (M148)' {
+            # Shaped like Get-MalwareFilterPolicy on Exchange Online: the admin notices, no EnableInternalSenderNotifications,
+            # which Microsoft documents for on-premises Exchange only.
+            $d = Join-Path $script:Root 'em041-online'
+            & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; IsDefault = $true; EnableFileFilter = $true; ZapEnabled = $true; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'alerts@contoso.example'; EnableExternalSenderAdminNotifications = $false; CustomNotifications = $false })
+            $r = & $script:Facts $d
+            $r.facts.malwarePoliciesNotifyingInternalSenders | Should -BeNullOrEmpty -Because 'there is no count to give, and none is made up'
+            $r.notApplicable['EM-041'] | Should -Match 'on-premises Exchange only'
+            $r.notEvaluated.ContainsKey('EM-041') | Should -BeFalse
+            # An empty list of policies is no policy to judge either way.
+            & $script:Write $d 'exo-04-eop-malware' @()
+            (& $script:Facts $d).notApplicable.ContainsKey('EM-041') | Should -BeFalse
+        }
     }
 
     Context 'EM-023 and zero-hour auto purge in the anti-malware policies (Zero Trust 41029)' {

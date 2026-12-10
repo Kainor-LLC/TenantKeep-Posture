@@ -78,9 +78,10 @@ What you need:
   the Teams apps check (CL-014) goes by. The Teams module reads them with a token no permission of the TenantKeep
   app provides. `Start-PostureRun -TeamsAppSignIn` lets the module sign in by itself as the same admin: a
   browser window on Windows, a device code elsewhere, because the Teams module has no browser sign-in outside
-  Windows. It asks when the run reaches Teams, near its end, so stay for it. Many tenants block device code sign-in
-  with Conditional Access, and should: there the code is refused (seen on macOS, 2026-11-22), the run says so once,
-  and the two reads can be collected from Windows instead. Without the switch Run Health lists those two steps as
+  Windows. It asks when the run reaches Teams, near its end, so stay for it. Where the tenant allows device code
+  sign-in the code is accepted and the two reads are made (seen on macOS, 2026-12-10). Many tenants block device code
+  sign-in with Conditional Access, and should: there the code is refused (seen on macOS, 2026-11-22), the run says so
+  once, and the two reads can be collected from Windows instead. Without the switch Run Health lists those two steps as
   needing the Teams sign-in, with the command that reads them, and the check has no answer. The browser sign-in on Windows has not been run live yet (verify).
 - While it runs: a progress bar shows the domain and step under way, the time so far and the time left (estimated
   from this tenant's last run; rough on the first), with a second bar for Exchange and Purview. The computer is kept

@@ -63,6 +63,34 @@ Describe 'Gap checks from existing evidence' {
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match 'Microsoft sent no Intune compliance settings'
         $r.reason | Should -Not -Match 'older version'
+        # The collector reads the whole deviceManagement object, the one documented place for the setting, and a live
+        # tenant sent no settings with it (M148): another collection reads the same, so the reason does not promise it.
+        $r.reason | Should -Not -Match 'Collect Intune again'
+        $r.reason | Should -Match 'Intune admin center'
+    }
+
+    # M148: the enrollment configurations that are not platform restrictions (the device limit, the Enrollment Status
+    # Page, Windows Hello for Business, Windows restore) carry a count of assignments and no Targets on a live tenant,
+    # by design: the collector writes Targets on platform restrictions alone. None of them is read as a row from a run
+    # before 0.4.1, and none leaves a check without an answer.
+    It 'reads the enrollment configurations that are not restrictions without taking them for an older collection' {
+        $d = Join-Path $script:Root 'enroll-kinds'
+        & $script:Write $d '09-intune-enrollment-restrictions' @(
+            [ordered]@{ Id = 'limit'; DisplayName = 'All users and all devices'; Type = 'deviceEnrollmentLimitConfiguration'; Priority = 0; Assignments = 1 }
+            [ordered]@{ Id = 'default'; DisplayName = 'All users and all devices'; Type = 'deviceEnrollmentPlatformRestrictionsConfiguration'; Priority = 0; Assignments = 1; ConfigurationType = 'defaultPlatformRestrictions'; Targets = @('allUsers'); windowsPlatformBlocked = $false; windowsPersonalBlocked = $true; macOSPlatformBlocked = $false; macOSPersonalBlocked = $true; iosPlatformBlocked = $false; iosPersonalBlocked = $true; androidPlatformBlocked = $true; androidPersonalBlocked = $true; androidForWorkPlatformBlocked = $false; androidForWorkPersonalBlocked = $true }
+            [ordered]@{ Id = 'hello'; DisplayName = 'All users and all devices'; Type = 'deviceEnrollmentWindowsHelloForBusinessConfiguration'; Priority = 0; Assignments = 1; State = 'notConfigured' }
+            [ordered]@{ Id = 'esp'; DisplayName = 'All users and all devices'; Type = 'windows10EnrollmentCompletionPageConfiguration'; Priority = 0; Assignments = 1; ShowInstallationProgress = $true; AllowDeviceUseOnInstallFailure = $false }
+            [ordered]@{ Id = 'restore'; DisplayName = 'All users and all devices'; Type = 'windowsRestoreDeviceEnrollmentConfiguration'; Priority = 0; Assignments = 1; State = 'enabled' }
+        )
+        # The experience domain reads a folder that has some Intune settings evidence.
+        & $script:Write $d '09-intune-policy-settings' @()
+        $by = & $script:Checks $d @('devices', 'experience') '{ "version": 1, "byod": "mam", "platforms": ["windows", "iOS", "android", "macOS"] }'
+        $by['DEV-009'].status | Should -Be 'pass' -Because "the default restriction blocks personal Windows devices ($($by['DEV-009'].reason))"
+        $by['DEV-016'].status | Should -Be 'pass' -Because $by['DEV-016'].reason
+        $by['DEV-036'].status | Should -Be 'fail' -Because 'no enrollment notification is assigned'
+        $by['UX-003'].status | Should -Be 'pass' -Because $by['UX-003'].reason
+        $by['UX-004'].status | Should -Be 'pass' -Because $by['UX-004'].reason
+        foreach ($id in 'DEV-009', 'DEV-016', 'DEV-036', 'UX-003', 'UX-004') { [string]$by[$id].reason | Should -Not -Match '0\.4\.1|older|before' -Because $id }
     }
 
     It 'passes DEV-018 for a hybrid tenant once GPOs are analysed, and lists them in the inventory lowest support first' {

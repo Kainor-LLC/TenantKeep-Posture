@@ -1380,14 +1380,18 @@ function Get-PostureEndpointFact {
     $shortReason = { param([string] $Summary) $x = & $load $Summary; "Defender returned $(& $v $x 'RowsRead') of $(& $v $x 'RowsExpected') device rows, so the list is cut short and devices are missing from it. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." }
     # Defender's device list a row at a time: the onboarded devices by their Entra device id, and the sensors that
     # are not healthy (the states of Defender's machine healthStatus, NoSensorDataImpairedCommunication being both
-    # faults; that hunting writes them the same way is verify). The list has a row per device and is never loaded whole.
+    # faults). Advanced hunting writes them in words: "No sensor data" on a live tenant (2026-12-10), so a state is
+    # read by its letters alone, without case, and "communications" as "communication" (that hunting writes the other
+    # states that way too is verify). The list has a row per device and is never loaded whole.
     # The per-device files (def-01-devices, 09-intune-managed-devices, def-02-av-state) are streamed once per
     # evaluation. A pass that works out the alternatives (-DeviceState) reads none of them and takes what the first
     # pass found from them: the facts, lists, counts and rulings this part adds, whatever it adds here in their place.
     $beforeDevices = @{}
     $deviceParts = [ordered]@{ facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated }
     foreach ($part in @($deviceParts.get_Keys())) { $beforeDevices[$part] = @($deviceParts[$part].get_Keys()) }
-    $mde = @{ n = 0; onboarded = 0; unhealthy = 0; vague = 0 }
+    $mde = @{ n = 0; onboarded = 0; unhealthy = 0; vague = 0; odd = 0 }
+    $oddStates = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $sensorKey = { param([string] $State) ($State -replace '[^A-Za-z]', '').ToLowerInvariant() -replace 'communications$', 'communication' }
     $byAad = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $unhealthy = [System.Collections.Generic.List[object]]::new()
     $haveDef = $null -eq $DeviceState -and (Read-PostureEvidenceRow -Folder $Evidence -Name 'def-01-devices' -OnRow {
@@ -1400,12 +1404,14 @@ function Get-PostureEndpointFact {
             if (-not (Test-PostureRowValue $x 'OnboardingStatus') -or -not (Test-PostureRowPresent $x 'AadDeviceId', 'SensorHealthState')) { $mde.vague++; return }
             if ([string](& $v $x 'OnboardingStatus') -ne 'Onboarded') { return }
             if (-not (Test-PostureRowValue $x 'SensorHealthState')) { $mde.vague++; return }
-            # A sensor state Defender does not document (Active, Inactive, ImpairedCommunication, NoSensorData,
-            # NoSensorDataImpairedCommunication, Unknown; verify the list on the DeviceInfo table's page) cannot say the sensor is healthy.
-            if ([string](& $v $x 'SensorHealthState') -notin 'Active', 'Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication', 'Unknown') { $mde.vague++; return }
             $mde.onboarded++
             $k = [string](& $v $x 'AadDeviceId'); if ($k) { $null = $byAad.Add($k) }
-            if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication')) {
+            # A sensor state Defender does not document (Active, Inactive, ImpairedCommunication, NoSensorData,
+            # NoSensorDataImpairedCommunication, Unknown; verify the list on the DeviceInfo table's page) cannot say the
+            # sensor is healthy. The device is onboarded all the same, which is what EP-019 asks.
+            $state = & $sensorKey ([string](& $v $x 'SensorHealthState'))
+            if ($state -notin 'active', 'inactive', 'impairedcommunication', 'nosensordata', 'nosensordataimpairedcommunication', 'unknown') { $mde.odd++; $null = $oddStates.Add([string](& $v $x 'SensorHealthState')); return }
+            if ($state -in 'inactive', 'impairedcommunication', 'nosensordata', 'nosensordataimpairedcommunication') {
                 $mde.unhealthy++
                 if ($unhealthy.Count -lt 500) { $unhealthy.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "$(& $v $x 'OSPlatform'), sensor $(& $v $x 'SensorHealthState')$(if ($seenUtc = Format-PostureUtcTime (& $v $x 'LastSeen')) { ", last seen $seenUtc" })" }) }
             }
@@ -1448,6 +1454,11 @@ function Get-PostureEndpointFact {
         $facts.mdeSensorUnhealthy = $mde.unhealthy
         # No onboarded device is no sensor to be healthy.
         if ($mde.onboarded -eq 0) { $facts.mdeSensorUnhealthy = $null; $notEvaluated['EP-020'] = 'Defender lists no onboarded device, so there is no sensor to judge (EP-019 says which devices are missing).' }
+        # A sensor in a state this report does not read could be unhealthy: one seen unhealthy fails all the same.
+        elseif ($mde.odd -gt 0 -and $mde.unhealthy -eq 0) {
+            $facts.mdeSensorUnhealthy = $null
+            $notEvaluated['EP-020'] = "Defender reports $(Format-PostureCount $mde.odd 'onboarded device' 'onboarded devices') in def-01-devices with a sensor state this report does not read ($(@($oddStates) -join ', ')), so whether $(if ($mde.odd -eq 1) { 'its sensor is' } else { 'their sensors are' }) healthy is not known. Check the device health in the Microsoft Defender portal."
+        }
         $affected.mdeSensorUnhealthy = @($unhealthy); $affectedCounts.mdeSensorUnhealthy = $mde.unhealthy
     }
 

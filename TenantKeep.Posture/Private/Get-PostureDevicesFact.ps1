@@ -489,7 +489,11 @@ function Get-PostureDevicesFact {
     else {
         $facts.noPolicyMeansNoncompliant = Get-PostureFlag $ims 'SecureByDefault'
         # Not there, or no value: Microsoft's answer carried no settings (the collector leaves out what it did not get).
-        if ($null -eq $facts.noPolicyMeansNoncompliant) { $notEvaluated['DEV-017'] = "Microsoft sent no Intune compliance settings with the deviceManagement object, so whether a device with no compliance policy counts as compliant is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)), or check the compliance policy settings in the Intune admin center." }
+        # The collector reads the whole deviceManagement object, where Graph documents the setting (deviceManagement
+        # settings, deviceManagementSettings.secureByDefault, v1.0 and beta, read 2026-12-10), and a live tenant sent no
+        # settings with it (2026-12-10). Graph documents no other read of it, and another collection reads the same
+        # object, so only the admin center can say.
+        if ($null -eq $facts.noPolicyMeansNoncompliant) { $notEvaluated['DEV-017'] = 'Microsoft sent no Intune compliance settings with the deviceManagement object, which is where Microsoft Graph documents the setting, so whether a device with no compliance policy counts as compliant is not known. Check Mark devices with no compliance policy assigned as, in the compliance policy settings of the Intune admin center.' }
     }
 
     # Endpoint security policies by template family, and LAPS
