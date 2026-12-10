@@ -323,7 +323,11 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         $says = [regex]::Escape(', and the profile lists M365A5, a suite whose features this report does not list, without P1 beside it. Without P1 security defaults are needed; with it Conditional Access takes their place. ')
         foreach ($case in @(
                 @{ Name = 'empty'; Skus = @(); Sku = [regex]::Escape('01-subscribed-skus.json was read and lists no subscription'); Then = [regex]::Escape('List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).') }
-                @{ Name = 'missing'; Skus = $null; Sku = [regex]::Escape('01-subscribed-skus.json was not collected or was read in part'); Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' })) {
+                @{ Name = 'missing'; Skus = $null; Sku = [regex]::Escape('01-subscribed-skus.json was not collected or was read in part'); Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' }
+                # Read in part (the journal says the step failed after writing it): collecting again can read the
+                # rest, as when it was not collected. Last, as the mock holds to the end of the test.
+                @{ Name = 'partial'; Skus = @($script:Standard); Partial = $true; Sku = [regex]::Escape('01-subscribed-skus.json was not collected or was read in part'); Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' })) {
+            if ($case.Contains('Partial')) { Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = '01-subscribed-skus'; collector = 'Entra'; step = 'Subscribed SKUs'; why = 'The read stopped after the first page.' }) } }
             $dir = & $script:Defaults "sd-unresolved-ending-$($case.Name)" @{ isEnabled = $false } $case.Skus
             Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value '{ "licenses": ["M365A5"] }'
             InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }

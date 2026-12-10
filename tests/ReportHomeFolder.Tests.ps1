@@ -298,46 +298,46 @@ Describe 'A failed step''s message cut at 600 characters' {
 
 Describe 'ConvertTo-PostureTildePath' {
     It 'writes <Text> as <Shown> under <Folder>' -ForEach @(
-        @{ Folder = '/Users/connor'; Text = '/Users/connor/tenantkeep/evidence/run'; Shown = '~/tenantkeep/evidence/run' }
-        @{ Folder = '/Users/connor/'; Text = "Resume-PostureRun -Path '/Users/connor/tenantkeep/run'"; Shown = "Resume-PostureRun -Path '~/tenantkeep/run'" }
-        @{ Folder = '/Users/connor'; Text = 'looked for /Users/connor/a.lic, /Users/connor/tenantkeep/tenantkeep.lic'; Shown = 'looked for ~/a.lic, ~/tenantkeep/tenantkeep.lic' }
-        @{ Folder = '/Users/connor'; Text = '<td>/Users/connor</td>'; Shown = '<td>~</td>' }
-        @{ Folder = '/Users/connor'; Text = '"-Path \u0027/Users/connor/run\u0027"'; Shown = '"-Path \u0027~/run\u0027"' }
-        @{ Folder = 'C:\Users\Connor'; Text = 'C:\Users\Connor\tenantkeep\run'; Shown = '~\tenantkeep\run' }
-        @{ Folder = 'C:\Users\Connor'; Text = 'c:\users\connor\tenantkeep\run'; Shown = '~\tenantkeep\run' }
-        @{ Folder = 'C:\Users\Connor'; Text = 'C:/Users/Connor/tenantkeep/run'; Shown = '~/tenantkeep/run' }
-        @{ Folder = 'C:\Users\Connor'; Text = '{"evidence":"C:\\Users\\Connor\\tenantkeep\\run"}'; Shown = '{"evidence":"~\\tenantkeep\\run"}' }
+        @{ Folder = '/Users/alex'; Text = '/Users/alex/tenantkeep/evidence/run'; Shown = '~/tenantkeep/evidence/run' }
+        @{ Folder = '/Users/alex/'; Text = "Resume-PostureRun -Path '/Users/alex/tenantkeep/run'"; Shown = "Resume-PostureRun -Path '~/tenantkeep/run'" }
+        @{ Folder = '/Users/alex'; Text = 'looked for /Users/alex/a.lic, /Users/alex/tenantkeep/tenantkeep.lic'; Shown = 'looked for ~/a.lic, ~/tenantkeep/tenantkeep.lic' }
+        @{ Folder = '/Users/alex'; Text = '<td>/Users/alex</td>'; Shown = '<td>~</td>' }
+        @{ Folder = '/Users/alex'; Text = '"-Path \u0027/Users/alex/run\u0027"'; Shown = '"-Path \u0027~/run\u0027"' }
+        @{ Folder = 'C:\Users\Alex'; Text = 'C:\Users\Alex\tenantkeep\run'; Shown = '~\tenantkeep\run' }
+        @{ Folder = 'C:\Users\Alex'; Text = 'c:\users\alex\tenantkeep\run'; Shown = '~\tenantkeep\run' }
+        @{ Folder = 'C:\Users\Alex'; Text = 'C:/Users/Alex/tenantkeep/run'; Shown = '~/tenantkeep/run' }
+        @{ Folder = 'C:\Users\Alex'; Text = '{"evidence":"C:\\Users\\Alex\\tenantkeep\\run"}'; Shown = '{"evidence":"~\\tenantkeep\\run"}' }
         @{ Folder = "C:\Users\O'Brien"; Text = 'C:\Users\O&#39;Brien\run, C:\\Users\\O\u0027Brien\\run'; Shown = '~\run, ~\\run' }
         @{ Folder = "C:\Users\O'Brien"; Text = "-Path 'C:\Users\O''Brien\run', -Path &#39;C:\Users\O&#39;&#39;Brien\run&#39;"; Shown = "-Path '~\run', -Path &#39;~\run&#39;" }
         @{ Folder = "C:\Users\O'Brien"; Text = '{"a":"C:\\Users\\O''Brien\\run","b":"-Path ''C:\\Users\\O''''Brien\\run''","c":"-Path \u0027C:\\Users\\O\u0027\u0027Brien\\run\u0027"}'; Shown = '{"a":"~\\run","b":"-Path ''~\\run''","c":"-Path \u0027~\\run\u0027"}' }
         @{ Folder = "/Users/o'"; Text = "/Users/o'/run -Path '/Users/o''/run'"; Shown = "~/run -Path '~/run'" }
         @{ Folder = "/Users/o$([char]0x2019)brien"; Text = "-Path '/Users/o$([char]0x2019)$([char]0x2019)brien/run'"; Shown = "-Path '~/run'" }
-        @{ Folder = '/Users/connor'; Text = '{"m":"Run this:\n/Users/connor/tenantkeep/x"}'; Shown = '{"m":"Run this:\n~/tenantkeep/x"}' }
-        @{ Folder = '/Users/connor'; Text = '{"m":"a\t/Users/connor/tenantkeep/x"}'; Shown = '{"m":"a\t~/tenantkeep/x"}' }
-        @{ Folder = 'C:\Users\Connor'; Text = '{"m":"line\nC:\\Users\\Connor\\x"}'; Shown = '{"m":"line\n~\\x"}' }
-        @{ Folder = '/Users/connor'; Text = "-Path '/Users/connor' and ``/Users/connor`` and <code>-Path &#39;/Users/connor&#39;</code> and `"\u0027/Users/connor\u0027`""; Shown = "-Path '~' and ``~`` and <code>-Path &#39;~&#39;</code> and `"\u0027~\u0027`"" }
+        @{ Folder = '/Users/alex'; Text = '{"m":"Run this:\n/Users/alex/tenantkeep/x"}'; Shown = '{"m":"Run this:\n~/tenantkeep/x"}' }
+        @{ Folder = '/Users/alex'; Text = '{"m":"a\t/Users/alex/tenantkeep/x"}'; Shown = '{"m":"a\t~/tenantkeep/x"}' }
+        @{ Folder = 'C:\Users\Alex'; Text = '{"m":"line\nC:\\Users\\Alex\\x"}'; Shown = '{"m":"line\n~\\x"}' }
+        @{ Folder = '/Users/alex'; Text = "-Path '/Users/alex' and ``/Users/alex`` and <code>-Path &#39;/Users/alex&#39;</code> and `"\u0027/Users/alex\u0027`""; Shown = "-Path '~' and ``~`` and <code>-Path &#39;~&#39;</code> and `"\u0027~\u0027`"" }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ F = $Folder; T = $Text } { ConvertTo-PostureTildePath -Text $T -HomeFolder $F } | Should -Be $Shown
     }
 
     It 'leaves <Why> as it is' -ForEach @(
-        @{ Why = 'folders whose names start with the same letters'; Folder = '/Users/connor'; Text = '/Users/connor2/run /Users/connor.old/run /Users/connor-backup/run' }
-        @{ Why = 'folders whose names go on with an ampersand, a quote or a backtick'; Folder = '/Users/connor'; Text = "/Users/connor&co/run /Users/connor's/run /Users/connor``x/run" }
-        @{ Why = 'the same folders encoded for the page and its JSON'; Folder = '/Users/connor'; Text = '/Users/connor&amp;co/run /Users/connor&#39;s/run /Users/connor\u0027s/run /Users/connor\u0026co/run' }
-        @{ Why = 'another Windows account whose name starts with the same word'; Folder = 'C:\Users\Connor'; Text = 'C:\Users\Connor Smith\run' }
-        @{ Why = 'a path with the home folder further in'; Folder = '/Users/connor'; Text = '/Volumes/Backup/Users/connor/run' }
-        @{ Why = 'the same folders on another drive'; Folder = 'C:\Users\Connor'; Text = 'D:\Users\Connor\run' }
-        @{ Why = 'another case on macOS and Linux'; Folder = '/Users/connor'; Text = '/Users/Connor/run' }
-        @{ Why = 'a path outside the home folder'; Folder = '/Users/connor'; Text = '/srv/tenantkeep/evidence/run' }
-        @{ Why = 'everything, when the home folder is a root'; Folder = '/'; Text = '/Users/connor/run' }
-        @{ Why = 'everything, when the home folder is a drive'; Folder = 'C:\'; Text = 'C:\Users\Connor\run' }
-        @{ Why = 'everything, when there is no home folder'; Folder = ''; Text = '/Users/connor/run' }
+        @{ Why = 'folders whose names start with the same letters'; Folder = '/Users/alex'; Text = '/Users/alex2/run /Users/alex.old/run /Users/alex-backup/run' }
+        @{ Why = 'folders whose names go on with an ampersand, a quote or a backtick'; Folder = '/Users/alex'; Text = "/Users/alex&co/run /Users/alex's/run /Users/alex``x/run" }
+        @{ Why = 'the same folders encoded for the page and its JSON'; Folder = '/Users/alex'; Text = '/Users/alex&amp;co/run /Users/alex&#39;s/run /Users/alex\u0027s/run /Users/alex\u0026co/run' }
+        @{ Why = 'another Windows account whose name starts with the same word'; Folder = 'C:\Users\Alex'; Text = 'C:\Users\Alex Smith\run' }
+        @{ Why = 'a path with the home folder further in'; Folder = '/Users/alex'; Text = '/Volumes/Backup/Users/alex/run' }
+        @{ Why = 'the same folders on another drive'; Folder = 'C:\Users\Alex'; Text = 'D:\Users\Alex\run' }
+        @{ Why = 'another case on macOS and Linux'; Folder = '/Users/alex'; Text = '/Users/Alex/run' }
+        @{ Why = 'a path outside the home folder'; Folder = '/Users/alex'; Text = '/srv/tenantkeep/evidence/run' }
+        @{ Why = 'everything, when the home folder is a root'; Folder = '/'; Text = '/Users/alex/run' }
+        @{ Why = 'everything, when the home folder is a drive'; Folder = 'C:\'; Text = 'C:\Users\Alex\run' }
+        @{ Why = 'everything, when there is no home folder'; Folder = ''; Text = '/Users/alex/run' }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ F = $Folder; T = $Text } { ConvertTo-PostureTildePath -Text $T -HomeFolder $F } | Should -Be $Text
     }
 
     It 'writes \~ where the Markdown report asks, and leaves a tilde that was already there' {
-        InModuleScope TenantKeep.Posture { ConvertTo-PostureTildePath -Text "-Run '/Users/connor/run' -Client '/Users/connor/clients/a' https://example.com/~/x" -HomeFolder '/Users/connor' -Replacement '\~' } |
+        InModuleScope TenantKeep.Posture { ConvertTo-PostureTildePath -Text "-Run '/Users/alex/run' -Client '/Users/alex/clients/a' https://example.com/~/x" -HomeFolder '/Users/alex' -Replacement '\~' } |
             Should -Be "-Run '\~/run' -Client '\~/clients/a' https://example.com/~/x"
     }
 

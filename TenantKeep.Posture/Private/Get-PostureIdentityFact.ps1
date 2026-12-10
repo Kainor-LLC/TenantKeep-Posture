@@ -1888,10 +1888,11 @@ function Get-PostureIdentityFact {
     # the same credentials with an issuer and a subject. Microsoft.ManagedIdentity 2024-11-30 documents no claims
     # matching expression; later preview versions may add one, and what 2024-11-30 returns for such a credential is not
     # known (verify): with no subject the row counts as not saying it, which is no answer, never a pass. Maester
-    # 3.0.0's MT.1226 reads the app registrations only. The app registrations are evidence the check needs; the managed
-    # identities are optional, so a weak credential on an app registration fails whether Azure was read or not. A
-    # managed identity that was not read is a gap like an app registration that was not read: a fail stands with a
-    # note, and otherwise there is no answer. Where the profile says the tenant has no Azure (azure: none) and nothing
+    # 3.0.0's MT.1226 reads the app registrations only. The two kinds of holder are read alike: the engine asks for
+    # one of the two credential files (evidenceAnyOf) and leaves the rest here, and what was not read of one (its file
+    # or summary not collected, its file read in part, credentials it could not read) is a gap, so a weak credential
+    # found in the other fails whether or not the first was read, with a note, and otherwise there is no answer.
+    # Where the profile says the tenant has no Azure (azure: none) and nothing
     # shows that the Azure collector ran or was tried (no az-01-subscriptions, no Azure in collection.json's
     # collectors, which lists the collectors that finished, and no journal entry whose collector is Azure, which a
     # collector that started always leaves), there is no managed identity to read. The journal's run entry is not a
@@ -1958,21 +1959,24 @@ function Get-PostureIdentityFact {
                 elseif ([int]$miNotRead -gt 0) { "the federated credentials of $([int]$miNotRead) user-assigned managed identit$(if ([int]$miNotRead -eq 1) { 'y' } else { 'ies' }) could not be read" }
             }),
         $(if ($miState.unsaid -gt 0) { "$($miState.unsaid) managed identity credential(s) do not say their issuer, or a GitHub or GitLab one says no subject" })) | Where-Object { $_ }
-    if (-not $haveFic) { & $missing 'ID-088' '10-app-federated-credentials' }
-    elseif ($null -eq $ficSummary) { & $missing 'ID-088' '10-app-federated-credentials-summary' }
-    else {
-        $ficNotRead = Get-PostureValue $ficSummary 'CredentialsNotRead'
-        $appGaps = @($(if ($null -eq $ficNotRead) { '10-app-federated-credentials-summary.json does not say how many registrations came without their credentials and were not read' } elseif ([int]$ficNotRead -gt 0) { "$([int]$ficNotRead) application(s) came back without their federated credentials, which were not read" }),
-            $(if ($ficState.unsaid -gt 0) { "$($ficState.unsaid) credential(s) do not say their issuer, or a GitHub or GitLab one says neither its subject nor an expression" })) | Where-Object { $_ }
-        $gaps = @(@($appGaps) + @($miGaps))
-        $again = @($(if (@($appGaps).Count -gt 0) { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }), $(if (@($miGaps).Count -gt 0) { "Collect Azure again; Run Health says why a read failed ($(Get-PostureResumeCommand -Collector Azure))." })) -join ' '
-        $facts.federatedCredentialsRenameable = $(if ($ficRenameable.Count -gt 0 -or $gaps.Count -eq 0) { $ficRenameable.Count } else { $null })
-        $affected.federatedCredentialsRenameable = @($ficRenameable | Sort-Object { $_.name })
-        if ($gaps.Count -gt 0 -and $ficRenameable.Count -eq 0) { $notEvaluated['ID-088'] = "Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: $($gaps -join '; '). $again" }
-        elseif ($gaps.Count -gt 0) { $notes['ID-088'] = "Judged on the credentials that could be read; $($gaps -join '; ')." }
-        elseif ($ficState.judged + $miState.judged -eq 0) { $notApplicable['ID-088'] = $(if ($noAzure -and -not $haveMi) { 'No app registration has a federated identity credential for GitHub Actions or GitLab, and the profile says the tenant has no Azure, so it has no user-assigned managed identity.' } else { 'No app registration or user-assigned managed identity has a federated identity credential for GitHub Actions or GitLab.' }) }
-        elseif ($noAzure -and -not $haveMi) { $reasons['ID-088'] = 'Judged on the app registrations: the profile says the tenant has no Azure (azure: none), so no user-assigned managed identity was read.' }
-    }
+    $appFile = '10-app-federated-credentials'
+    $appGaps = @($(if (-not $haveFic) { "$appFile.json was not collected, so the federated credentials of app registrations are not known" }
+            elseif ($appFile -in @(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name })) { "$appFile.json was read in part (Run Health says why)" }
+            elseif ($null -eq $ficSummary) { "$appFile-summary.json was not collected, so whether every app registration was read is not known" }
+            else {
+                $ficNotRead = Get-PostureValue $ficSummary 'CredentialsNotRead'
+                if ($null -eq $ficNotRead) { "$appFile-summary.json does not say how many registrations came without their credentials and were not read" }
+                elseif ([int]$ficNotRead -gt 0) { "$([int]$ficNotRead) application(s) came back without their federated credentials, which were not read" }
+            }),
+        $(if ($ficState.unsaid -gt 0) { "$($ficState.unsaid) credential(s) do not say their issuer, or a GitHub or GitLab one says neither its subject nor an expression" })) | Where-Object { $_ }
+    $gaps = @(@($appGaps) + @($miGaps))
+    $again = @($(if (@($appGaps).Count -gt 0) { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }), $(if (@($miGaps).Count -gt 0) { "Collect Azure again; Run Health says why a read failed ($(Get-PostureResumeCommand -Collector Azure))." })) -join ' '
+    $facts.federatedCredentialsRenameable = $(if ($ficRenameable.Count -gt 0 -or $gaps.Count -eq 0) { $ficRenameable.Count } else { $null })
+    $affected.federatedCredentialsRenameable = @($ficRenameable | Sort-Object { $_.name })
+    if ($gaps.Count -gt 0 -and $ficRenameable.Count -eq 0) { $notEvaluated['ID-088'] = "Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: $($gaps -join '; '). $again" }
+    elseif ($gaps.Count -gt 0) { $notes['ID-088'] = "Judged on the credentials that could be read; $($gaps -join '; ')." }
+    elseif ($ficState.judged + $miState.judged -eq 0) { $notApplicable['ID-088'] = $(if ($noAzure -and -not $haveMi) { 'No app registration has a federated identity credential for GitHub Actions or GitLab, and the profile says the tenant has no Azure, so it has no user-assigned managed identity.' } else { 'No app registration or user-assigned managed identity has a federated identity credential for GitHub Actions or GitLab.' }) }
+    elseif ($noAzure -and -not $haveMi) { $reasons['ID-088'] = 'Judged on the app registrations: the profile says the tenant has no Azure (azure: none), so no user-assigned managed identity was read.' }
 
     # ID-075 (Zero Trust 21823): guests cannot make their own account through a self-service sign-up user flow.
     $flows = & $load '02-authentication-flows-policy'

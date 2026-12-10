@@ -125,7 +125,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
         $r.status | Should -Be $Expect -Because $r.reason
         if ($Expect -eq 'notApplicable') { $r.reason | Should -Be 'Requires P2.' }
-        # Since 2026-12-04 (Connor: "Missing licence data gives notEvaluated for licence-gated checks"): a list that
+        # Since 2026-12-04 (decided that day: "Missing licence data gives notEvaluated for licence-gated checks"): a list that
         # was not read whole leaves the licences unknown, and a check that needs one has no answer.
         if ($Expect -eq 'notEvaluated') { $r.reason | Should -BeLike 'Licences not known:*' }
     }
@@ -293,7 +293,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
             $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:Profile -Evidence $Ev -FactProvider $script:Provider
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
-            # Not applicable since 2026-12-01 (Connor: "not applicable I guess"): the tenant does not hold what it needs.
+            # Not applicable since 2026-12-01, as decided that day: the tenant does not hold what it needs.
             $by['TS-002'].status | Should -Be 'notApplicable'
             $by['TS-002'].reason | Should -Be 'Requires P2.'
             $by['TS-003'].status | Should -Be 'notApplicable'

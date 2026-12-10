@@ -389,7 +389,7 @@ function Get-PostureDevicesFact {
                         if ($priority -notmatch '^\d+$') { 'does not say its priority' }
                     )
                     @{
-                        name = [string](& $v $r 'DisplayName'); state = (& $stateOf $r $Key); priority = $(if ($priority -match '^\d+$') { [int]$priority } else { 0 }); targets = $targets
+                        name = [string](& $v $r 'DisplayName'); restrictionId = [string](& $v $r 'Id'); state = (& $stateOf $r $Key); priority = $(if ($priority -match '^\d+$') { [int]$priority } else { 0 }); targets = $targets
                         unknown = ($why.Count -gt 0); why = $why; again = ($cause -in 'notReturned', 'older', 'noCount', 'disagree')
                         # Aimed at Configuration Manager collections alone: who is in one is not read, and Microsoft
                         # documents no collection as a target. It gets no credit for a closing, as DEV-010 and DEV-011
@@ -419,7 +419,11 @@ function Get-PostureDevicesFact {
             $differs = @($steps | Where-Object { $_.unknown -and -not ($_.cmOnly -and $_.state -eq 'closed') -and ($_.state -eq 'unsaid' -or ($null -ne $answer -and ($_.state -eq 'closed') -ne $answer)) })
             if ($differs.Count -gt 0) {
                 # Each restriction's reasons, by name: one from an older collection says so beside the others' reasons.
-                $said = @($differs | ForEach-Object { $d = $_; $d.why | ForEach-Object { "$(if ($d.name) { $d.name } else { 'one with no name' }) $(if ($_ -eq 'old') { 'comes from a run before 0.4.1, which did not read whom it reaches' } else { $_ })" } })
+                # Two that would read alike (no name, or the same name) are told apart by their ids, so that the list
+                # names as many restrictions as the lead counts.
+                $labelOf = { param($d) $(if ($d.name) { $d.name } else { 'one with no name' }) }
+                $labels = @($differs | ForEach-Object { & $labelOf $_ })
+                $said = @($differs | ForEach-Object { $d = $_; $label = & $labelOf $d; if (@($labels | Where-Object { $_ -eq $label }).Count -gt 1 -and $d.restrictionId) { $label = "$label (id $($d.restrictionId))" }; $d.why | ForEach-Object { "$label $(if ($_ -eq 'old') { 'comes from a run before 0.4.1, which did not read whom it reaches' } else { $_ })" } })
                 return @{ closed = $null; by = @(); old = (@($differs | Where-Object { $_.why -contains 'old' }).Count -gt 0); why = $said; again = (@($differs | Where-Object { $_.again }).Count -gt 0); tie = $false; differing = $differs.Count }
             }
             @{ closed = $answer; by = $open.ToArray(); old = $false; why = @(); again = $false; tie = ($tie -and $null -eq $answer) }
@@ -432,7 +436,7 @@ function Get-PostureDevicesFact {
             param($Governed)
             $many = $Governed.differing -gt 1
             $lead = $(if ($many) { "$($Governed.differing) platform restrictions in 09-intune-enrollment-restrictions.json say otherwise than the rest, and whom they reach is not known" } else { 'A platform restriction in 09-intune-enrollment-restrictions.json says otherwise than the rest, and whom it reaches is not known' })
-            "$($lead): $(@($Governed.why | Sort-Object -Unique) -join '; ').$(if ($Governed.again) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { " Check $(if ($many) { 'each' } else { 'the' }) restriction's assignments and priority in Intune." })"
+            "$($lead): $(@($Governed.why | Sort-Object) -join '; ').$(if ($Governed.again) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { " Check $(if ($many) { 'each' } else { 'the' }) restriction's assignments and priority in Intune." })"
         }
         $tied = 'Two platform restrictions in 09-intune-enrollment-restrictions.json have the same priority and disagree, so which one a device meets first is not known.'
         if ($windowsGoverned.old -or $windowsGoverned.why.Count -gt 0) { $notEvaluated['DEV-009'] = & $reachUnsaid $windowsGoverned } elseif ($windowsGoverned.tie) { $notEvaluated['DEV-009'] = $tied }

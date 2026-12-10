@@ -5,7 +5,7 @@
 # application permission in Entra has an Exchange application access policy that restricts it. As Maester 3.0.0 reads
 # it (Test-MtSpExchangeAppAccessPolicy): a RestrictAccess policy for the app's own application id, nothing else. A
 # DenyAccess policy, a policy for every app (*) and an Exchange RBAC for Applications assignment do not take the app
-# off the list; the last is decided by Connor (2026-12-08), and the detail says it is the weaker finding. Judged on
+# off the list; the last was decided on 2026-12-08, and the detail says it is the weaker finding. Judged on
 # made-up evidence one change at a time.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force

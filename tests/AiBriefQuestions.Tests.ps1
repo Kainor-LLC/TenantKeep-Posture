@@ -309,9 +309,12 @@ Describe 'The questions, from what the run does not know' {
         @{ Case = 'an enabled subscription in it'; Rows = '[{"SubscriptionId":"s1","Name":"zq","State":"Enabled"}]'; Skip = $null; Lead = 'The profile says none; the evidence reads as 1 enabled subscription\. Which is right\? If Azure is used, should it be collected as well\?'; Read = 'Evidence: az-01-subscriptions\.json\.' }
         @{ Case = 'a subscription in it not said to be enabled'; Rows = '[{"SubscriptionId":"s1","Name":"zq","State":"Disabled"}]'; Skip = $null; Lead = 'Is this in place, or can it be: An Azure subscription\? Should Azure be collected as well\?'; Read = 'az-01-subscriptions\.json: 1 listed, and none of them is said to be enabled\.' }
         @{ Case = 'skipped for the profile''s none'; Rows = '[]'; Skip = 'The profile says azure: none.'; Lead = 'should Azure be collected as well\?'; Read = 'az-01-subscriptions\.json lists no subscription the account could see\.' }
+        # The profile at platform: the list was read and is empty, which is not "not in what was collected".
+        @{ Case = 'no subscription in it, with the profile at platform'; Rows = '[]'; Skip = $null; Azure = 'platform'; Lead = 'Is this in place, or can it be: An Azure subscription\? Should Azure be collected as well\?'; Read = 'Why: .*az-01-subscriptions\.json lists no subscription the account could see\.' }
     ) {
         # A partial or hand-made run: the plan says Azure was skipped when the run started, and the file is there.
         $run = & $script:Copy
+        if ($_.ContainsKey('Azure')) { & $script:EditProfile $run.Client { param($p) $p['azure'] = 'platform' } }
         [System.IO.File]::WriteAllText((Join-Path $run.Evidence 'az-01-subscriptions.json'), $Rows)
         if ($Skip) {
             $log = Join-Path $run.Path 'logs' 'run.json'
@@ -320,16 +323,26 @@ Describe 'The questions, from what the run does not know' {
             ConvertTo-Json -InputObject $plan -Depth 10 | Set-Content -LiteralPath $log
         }
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
-        $q = @(& $script:Questions (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text | Where-Object { $_ -match 'Azure be collected|it be collected|Azure is not used|An Azure subscription\?|Is Azure not used' })
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        $q = @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Azure be collected|it be collected|Azure is not used|An Azure subscription\?|Is Azure not used' })
         $q.Count | Should -Be 1 -Because "one question for Azure, not one for the subscription and one for the collection: $($q -join ' || ')"
         $q[0] | Should -Match $Lead
         $q[0] | Should -Match $Read
         $q[0] | Should -Match $(if ($Skip) { 'To collect it: .*The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions\.json is in the evidence and was read\. If the tenant has Azure, ' } else { 'To collect it: .*The run plan says Azure was skipped when the run started \(not part of the demo tenant\), yet az-01-subscriptions\.json is in the evidence and was read\. Who: ' })
         $q[0] | Should -Not -MatchExactly 'Skipped when the run started|so Azure was not read'
+        $q[0] | Should -Not -Match 'Not in what was collected' -Because 'the subscription list was read'
         $q[0] | Should -Match 'Resume-PostureRun'
-        # With the subscription list read, the checks the collection waits for are those the subscription's question
-        # names, so the count is said once.
-        if ($Case -notlike 'an enabled*') { [regex]::Matches($q[0], '\b\d+ checks? waits?\b').Count | Should -Be 1 -Because 'the count is said once' }
+        # The count is said once where the collection's own is the same as that of the checks the question names. A
+        # check that waits for an Azure file and no subscription is counted by the collection alone, and the count
+        # stays, as the test above allows: since 2026-12-09 ID-088 is one, with the subscription list there, which
+        # shows Azure was collected, and no managed identity file.
+        if ($Case -notlike 'an enabled*') {
+            $row = @($brief.Model.completion | Where-Object { $_.id -eq 'azure' })[0]
+            $named = [int][regex]::Match($q[0], '\b(\d+) checks? waits?: ').Groups[1].Value
+            $named | Should -BeGreaterThan 0
+            [regex]::Matches($q[0], '\b\d+ checks? waits?\b').Count | Should -Be $(if ([int]$row.checks -eq $named) { 1 } else { 2 }) -Because 'the count is said once when it is the same'
+            if ([int]$row.checks -ne $named) { $q[0] | Should -Match "To collect it: $($row.checks) checks? waits? for the Azure collection\. " }
+        }
     }
 
     It 'asks about a Conditional Access policy and a subscription in a state TenantKeep does not know, under a cause of each' {

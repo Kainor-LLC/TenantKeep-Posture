@@ -10,8 +10,9 @@
 #     for its first evaluation, and what each check needs of it: Get-EvidenceNeed;
 #   - the checks PropertyContract.Tests.ps1 finds depending on a property: Get-PropertyContractCheck, read from that
 #     test's own list;
-#   - the checks PartialReadFixture.Tests.ps1 shows on a file read in part, each on a fixture of its own:
-#     Get-PartialReadFixtureCheck, read from that test's own list.
+#   - the checks PartialReadFixture.Tests.ps1 shows on a file read in part, and losing their answer when a file is
+#     gone, each on a fixture of its own: Get-PartialReadFixtureCheck and Get-MissingFileFixtureCheck, read from that
+#     test's own two lists.
 # build.ps1 -Task Accuracy writes the page (Get-AccuracyPage); Accuracy.Tests.ps1 holds the committed page to it.
 #
 # Dot-sourced after the module is imported. Nothing here signs in or reads a tenant: the tenant is the made-up demo.
@@ -187,6 +188,23 @@ function Get-PartialReadFixtureCheck {
     Get-TestForEachList -Path $Path -Name 'shows <_> on a file read in part: a fail stands only where its findings stand, and it never passes'
 }
 
+function Get-MissingFileFixtureCheck {
+    <#
+    .SYNOPSIS
+        The checks PartialReadFixture.Tests.ps1 shows losing their answer when a file they need is gone, each on a
+        fixture of its own: its own list.
+    .DESCRIPTION
+        The test fails when a check on the list keeps an answer with a file it needs taken away. The list is read from
+        the -ForEach of the test named "shows <_> losing its answer when a file it needs is gone", so the page and the
+        test use the one list.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)] [string] $Path)
+
+    Get-TestForEachList -Path $Path -Name 'shows <_> losing its answer when a file it needs is gone'
+}
+
 function Get-TestForEachList {
     <#
     .SYNOPSIS
@@ -264,6 +282,7 @@ function Get-AccuracyPage {
     }
     $property = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-PropertyContractCheck -Path $PropertyContract), [System.StringComparer]::Ordinal)
     $partialFixture = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-PartialReadFixtureCheck -Path $PartialReadFixture), [System.StringComparer]::Ordinal)
+    $missingFixture = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-MissingFileFixtureCheck -Path $PartialReadFixture), [System.StringComparer]::Ordinal)
     $need = Get-EvidenceNeed -Catalog $catalog -Files $Baseline.Files
 
     $catalogDoc = Get-Content -Raw -LiteralPath (Join-Path $Root 'checks' 'catalog.json') | ConvertFrom-Json
@@ -278,9 +297,11 @@ function Get-AccuracyPage {
         $present = @($n.Needs | Where-Object { $_ -in $Baseline.Files })
         # Taking a file away (EvidenceDegradation.Tests.ps1, 'takes answers away'): every file a judged check needs is
         # taken away alone, and the check must lose its answer. An any-of group with two or more members in the tenant
-        # never has all of them taken away at once.
+        # never has all of them taken away at once. A check the tenant does not judge is shown the same way when
+        # PartialReadFixture.Tests.ps1 lists it, on a fixture of its own, which it refuses for a check with an any-of
+        # group.
         $missing = $(if ($n.Needs.Count -eq 0 -and $n.Spread -eq 0) { 'none needed' }
-            elseif (-not $judged -or $present.Count -eq 0) { 'no' }
+            elseif ((-not $judged -or $present.Count -eq 0) -and -not $missingFixture.Contains($id)) { 'no' }
             elseif ($n.Spread -gt 0) { 'partly' }
             else { 'yes' })
         # Read in part (EvidenceDegradation.Tests.ps1, 'passes no check that needs a file read in part'): a judged check
@@ -313,7 +334,7 @@ function Get-AccuracyPage {
     & $add '## The tests', ''
     & $add '- [`tests/References.Tests.ps1`](../tests/References.Tests.ps1), with its cases in [`tests/ReferenceViolations.Tests.ps1`](../tests/ReferenceViolations.Tests.ps1), [`tests/ReferenceViolationsSecond.Tests.ps1`](../tests/ReferenceViolationsSecond.Tests.ps1) and [`tests/ReferenceViolationsThird.Tests.ps1`](../tests/ReferenceViolationsThird.Tests.ps1) and the fixtures in [`tests/Fixtures/reference-violations/`](../tests/Fixtures/reference-violations/): for an item of CISA SCuBA, Maester or Microsoft''s Zero Trust Assessment that a check covers, a fixture breaks the item on purpose in the demo tenant''s evidence, and every check that names the item must fail. Each fixture starts from a base that brings the demo up to every item, and every check a fixture judges must pass on that base. That gives the first two columns.'
     & $add '- [`tests/EvidenceDegradation.Tests.ps1`](../tests/EvidenceDegradation.Tests.ps1): over the demo tenant with its Active Directory half and made-up Azure files, every evidence file is taken away in turn, and then marked as read in part (written by a step that then failed). A check that was judged and needs the file must lose its answer when it is gone; when it is read in part, no check that needs it may pass, and one that does not say its findings stand (`evidencePartial: "findingsStand"`) must have no answer. No fail may ever turn into a pass. That gives the third and fifth columns. Those columns rest on the run over every file, which CI''s property-contract job and the release workflow make (`-FullEvidence`, which sets `TKP_EVIDENCE_FULL=1`); by default, in the gate, the pre-push hook and CI''s test matrix, the test takes a fixed sample instead: for each domain the file the most of its checks need, the two subscription lists and a list read a row at a time (on the demo tenant, which writes no CSV, that list is read through its JSON).'
-    & $add '- [`tests/PartialReadFixture.Tests.ps1`](../tests/PartialReadFixture.Tests.ps1): the same read-in-part rule for a check the demo tenant leaves with no answer, on evidence written for it: each file it needs is marked read in part, a fail stands only where its findings stand, and it never passes. The checks it lists count in the fifth column too.'
+    & $add '- [`tests/PartialReadFixture.Tests.ps1`](../tests/PartialReadFixture.Tests.ps1): the same read-in-part and missing-file rules for a check the demo tenant leaves with no answer, on evidence written for it: each file it needs is marked read in part, a fail stands only where its findings stand, and it never passes; and each is taken away, and the check has no answer. It lists no check with an any-of group. The checks on its two lists count in the File gone and Read in part columns too.'
     & $add '- [`tests/PropertyContract.Tests.ps1`](../tests/PropertyContract.Tests.ps1): every property a check reads is changed and then taken out of every row of its file, and a check that depends on it must then have no answer, or only a fail that says it was judged on part of the data; it may never pass. A read whose caller marks it `-AbsentIsAnswer`, because the property not being there is itself the answer, is exempt, and so are the seven reads on the test''s written list where an empty CSV cell is Microsoft''s answer of no value. The test lists the checks it must find depending on a property and fails when one drops out. That gives the fourth column. It runs in its own CI job (`TKP_PROPERTY_CONTRACT=1`).'
     & $add '- [`tests/FailedReads.Tests.ps1`](../tests/FailedReads.Tests.ps1): each collector is run with reads refused, and no file a failed read wrote may be taken as whole. It also holds the read-in-part rule on the cloud-only demo, and that a check whose findings stand keeps a fail there. It is not counted separately below.'
     & $add '- [`tests/EvidenceContract.Tests.ps1`](../tests/EvidenceContract.Tests.ps1) and [`tests/EvidenceContractSecond.Tests.ps1`](../tests/EvidenceContractSecond.Tests.ps1): the same missing-file rule on the demo''s hybrid half without Azure, and that a file a check does not name never changes its answer.', ''
@@ -363,7 +384,7 @@ function Get-AccuracyPage {
         & $add $(if ($ids.Count) { $ids -join ', ' } else { 'None.' }), ''
     }
     & $gap 'No violation fixture' 'No fixture breaks an item these checks are named by, so no test shows them failing on a violation or passing on a compliant base.' { $_.Fixtures.Count -eq 0 }
-    & $gap 'Not shown losing its answer when a file it needs is gone' 'Not judged in the tenant EvidenceDegradation.Tests.ps1 uses (not applicable there, covered by another product, or a file it needs is not in it), or every file it can judge on has another beside it, so taking one file away shows nothing for these.' { $_.Missing -eq 'no' }
+    & $gap 'Not shown losing its answer when a file it needs is gone' 'Not judged in the tenant EvidenceDegradation.Tests.ps1 uses (not applicable there, covered by another product, or a file it needs is not in it), or every file it can judge on has another beside it, so taking one file away shows nothing for these, and PartialReadFixture.Tests.ps1 has no fixture for them.' { $_.Missing -eq 'no' }
     & $gap 'Shown for some of its files only' 'An any-of group of these checks has two or more files in the tenant, and the group is never taken away whole.' { $_.Missing -eq 'partly' }
     & $gap 'Not on the property list' 'PropertyContract.Tests.ps1 does not find these depending on a property of a file in its tenant.' { -not $_.Property }
     & $gap 'Not shown on a file read in part' 'Not judged in the tenant EvidenceDegradation.Tests.ps1 uses, or every file it can judge on has another beside it, so marking one file read in part shows nothing for these, and PartialReadFixture.Tests.ps1 has no fixture for them.' { $_.Partial -eq 'no' }

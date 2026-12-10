@@ -172,6 +172,25 @@ Describe 'What a run still lacks' {
         $az[0].get | Should -Match "^Resume-PostureRun -Path '.*' -Collector Azure$"
     }
 
+    # A partial or hand-made run: the plan says Azure was skipped, and az-01-subscriptions.json is there all the same.
+    # The note says both, as ai-brief.md does, rather than "Skipped when the run started" beside a file that was read.
+    It 'says the run plan skipped Azure, yet its file was read, where az-01-subscriptions.json is there (<Case>)' -ForEach @(
+        @{ Case = 'skipped for a reason of the run'; Said = 'Azure not read: no Azure session'; Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-01-subscriptions.json is in the evidence and was read.' }
+        @{ Case = 'skipped for the profile''s none'; Said = 'the profile says azure: none'; Note = 'The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions.json is in the evidence and was read. If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.' }
+    ) {
+        $run = & $script:NewRun "azure-read-$($Said.Length)" @{ planned = @('Entra'); skipped = @{ Azure = $Said } }
+        '[]' | Set-Content (Join-Path $run 'evidence' 'az-01-subscriptions.json')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -PassThru 6>$null
+        $az = @($r.Report.completion | Where-Object { $_.id -eq 'azure' })
+        $az.Count | Should -Be 1
+        $az[0].note | Should -Be $Note
+        $md = Get-Content -Raw (@($r.Files) -like '*.md')[0]
+        $md | Should -Not -MatchExactly 'Skipped when the run started:' -Because 'the file was read'
+        $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
+        $html | Should -Not -MatchExactly 'Skipped when the run started:'
+    }
+
     It 'gives one row for the steps that failed, and names the permissions the sign-in lacks' {
         $run = & $script:NewRun 'failed-step'
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = (Join-Path $run 'evidence') } {

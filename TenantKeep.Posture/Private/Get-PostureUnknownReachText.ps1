@@ -58,8 +58,8 @@ function Get-PostureUnknownReachText {
             switch ($c) {
                 'notReturned' { "Graph did not return the assignments of $($n.text)." }
                 'older' { "$($n.text) $(if ($n.many) { 'come' } else { 'comes' }) from an older collection, which did not write the kinds of targets." }
-                'noCount' { "$($n.text) $(if ($n.many) { 'do' } else { 'does' }) not give $its count of assignments as a number, which this version of the collector does not write." }
-                'disagree' { "$($n.text) $(if ($n.many) { 'have' } else { 'has' }) a count of assignments that $its targets do not bear out, which this version of the collector does not write." }
+                'noCount' { "$($n.text) $(if ($n.many) { 'do' } else { 'does' }) not give $its count of assignments as a number; this version of the collector writes no such row." }
+                'disagree' { "$($n.text) $(if ($n.many) { 'have' } else { 'has' }) a count of assignments that $its targets do not bear out; this version of the collector writes no such row." }
                 'unknownKind' { "$($n.text) $(if ($n.many) { 'are' } else { 'is' }) assigned to a target of a kind the collector does not know." }
             }
         })

@@ -61,7 +61,8 @@ BeforeAll {
         $script:Launched.Add($p)
         $p
     }
-    $script:Log = { param([string] $Control) ConvertTo-PlainText (@('out.log', 'err.log' | ForEach-Object { $f = Join-Path $Control $_; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } }) -join "`n") }
+    # resume.json is where a resume's harness writes the error it caught, which neither log holds.
+    $script:Log = { param([string] $Control) ConvertTo-PlainText (@('out.log', 'err.log', 'resume.json' | ForEach-Object { $f = Join-Path $Control $_; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } }) -join "`n") }
     # Waits for a condition to hold, checking ten times a second. A process that ends first, or a condition that does
     # not hold in five minutes, fails the test with what the process printed. The file takes under a minute on a quiet
     # machine and about three beside the rest of the suite; the limits leave room for a slower runner.

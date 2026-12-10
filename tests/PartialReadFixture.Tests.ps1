@@ -1,15 +1,19 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
-# A file read in part, on evidence written for one check. EvidenceDegradation.Tests.ps1 marks each file of the demo
-# tenant read in part, but shows only the checks the demo judges: a check the demo leaves with no answer (EP-009, since
-# a settings catalog policy in the demo does not say whom it reaches) is shown here instead, on a fixture of its own.
-# For each file the check needs, marked in a made-up journal as written by a step that then failed:
-#   - on evidence it fails on whole, a check that declares evidencePartial "findingsStand" keeps its fail and says it
-#     was judged on part of the data; any other check has no answer;
-#   - on evidence it passes on whole, it never passes.
-# docs/accuracy.md reads the list of this test's -ForEach (tests/Fixtures/AccuracyCoverage.ps1) for its Read in part
-# column, so a check taken off the list loses the claim there.
+# A file read in part, or gone, on evidence written for one check. EvidenceDegradation.Tests.ps1 marks each file of the
+# demo tenant read in part, and takes each away, but shows only the checks the demo judges: a check the demo leaves
+# with no answer (EP-009, since a settings catalog policy in the demo does not say whom it reaches) is shown here
+# instead, on a fixture of its own. For each file the check needs (in its evidence and not optional):
+#   - marked in a made-up journal as written by a step that then failed: on evidence it fails on whole, a check that
+#     declares evidencePartial "findingsStand" keeps its fail and says it was judged on part of the data, and any other
+#     check has no answer; on evidence it passes on whole, it never passes;
+#   - taken away: on evidence it fails on whole and on evidence it passes on whole, it has no answer, as
+#     EvidenceDegradation.Tests.ps1 asks of a check the demo judges.
+# A check with an evidenceAnyOf group is refused: one member of a group gone or read in part can leave the check
+# another to judge on, which these cases do not show, so listing it would claim more than they prove.
+# docs/accuracy.md reads the lists of this test's two -ForEach (tests/Fixtures/AccuracyCoverage.ps1) for its Read in
+# part and File gone columns, so a check taken off a list loses that claim there.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
@@ -26,6 +30,15 @@ BeforeAll {
             Fail    = @{ '09-intune-config-profiles-settings-catalog' = @(, $asrPolicy); '09-intune-policy-settings' = @(, (& $asrRule 'attacksurfacereductiononlyexclusions' 'C:\Tools\legacy.exe')) }
             Pass    = @{ '09-intune-config-profiles-settings-catalog' = @(, $asrPolicy); '09-intune-policy-settings' = @(, (& $asrRule 'attacksurfacereductionrules' 'device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockexecutionofpotentiallyobfuscatedscripts_block')) }
         }
+    }
+
+    # The files a check needs: in its evidence and not optional. A check with an any-of group is refused by each test.
+    $script:Needed = {
+        param([System.Collections.IDictionary] $Check)
+        $optional = @($(if ($Check.Contains('evidenceOptional')) { $Check['evidenceOptional'] }) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' })
+        $files = @(@($Check['evidence']) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' } | Where-Object { $_ -notin $optional })
+        $files.Count | Should -BeGreaterThan 0 -Because "$($Check['id']) needs a file for this test to show anything"
+        $files
     }
 
     # The check's result on the files given, with -Part marked read in part by a made-up journal.
@@ -59,6 +72,7 @@ Describe 'A check on its own fixture, with a file it needs read in part' {
         $id = $_
         $script:Fixtures.ContainsKey($id) | Should -BeTrue -Because "$id needs a fixture here"
         $check = @($script:Catalog['checks'] | Where-Object { [string]$_['id'] -eq $id })[0]
+        ($check.Contains('evidenceAnyOf') -and @($check['evidenceAnyOf'] | Where-Object { $_ }).Count -gt 0) | Should -BeFalse -Because "$id has an evidenceAnyOf group, which this test does not show"
         $stands = [string]$(if ($check.Contains('evidencePartial')) { $check['evidencePartial'] }) -eq 'findingsStand'
         $fx = $script:Fixtures[$id]
 
@@ -66,8 +80,7 @@ Describe 'A check on its own fixture, with a file it needs read in part' {
         $r = & $script:Run $id $fx.Fail; $r.status | Should -Be 'fail' -Because "$id fails on its fixture whole: $($r.reason)"
         $r = & $script:Run $id $fx.Pass; $r.status | Should -Be 'pass' -Because "$id passes on its compliant fixture whole: $($r.reason)"
 
-        $files = @(@($check['evidence']) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' })
-        $files.Count | Should -BeGreaterThan 0
+        $files = & $script:Needed $check
         foreach ($file in $files) {
             $r = & $script:Run $id $fx.Fail $file
             if ($stands) {
@@ -77,6 +90,29 @@ Describe 'A check on its own fixture, with a file it needs read in part' {
             else { $r.status | Should -Be 'notEvaluated' -Because "$id does not declare its findings stand, with $file read in part: $($r.reason)" }
             $r = & $script:Run $id $fx.Pass $file
             $r.status | Should -Be 'notEvaluated' -Because "$id never passes with $file read in part: $($r.reason)"
+        }
+    }
+}
+
+Describe 'A check on its own fixture, with a file it needs gone' {
+    It 'shows <_> losing its answer when a file it needs is gone' -ForEach @('EP-009') {
+        $id = $_
+        $script:Fixtures.ContainsKey($id) | Should -BeTrue -Because "$id needs a fixture here"
+        $check = @($script:Catalog['checks'] | Where-Object { [string]$_['id'] -eq $id })[0]
+        ($check.Contains('evidenceAnyOf') -and @($check['evidenceAnyOf'] | Where-Object { $_ }).Count -gt 0) | Should -BeFalse -Because "$id has an evidenceAnyOf group, which this test does not show"
+        $fx = $script:Fixtures[$id]
+
+        # Whole, the fixture fails and passes, so each case below rests on the file that is gone alone.
+        $r = & $script:Run $id $fx.Fail; $r.status | Should -Be 'fail' -Because "$id fails on its fixture whole: $($r.reason)"
+        $r = & $script:Run $id $fx.Pass; $r.status | Should -Be 'pass' -Because "$id passes on its compliant fixture whole: $($r.reason)"
+
+        foreach ($file in (& $script:Needed $check)) {
+            foreach ($case in @(@{ Name = 'fails'; Files = $fx.Fail }, @{ Name = 'passes'; Files = $fx.Pass })) {
+                $without = [ordered]@{}; foreach ($k in @($case.Files.get_Keys())) { if ($k -ne $file) { $without[$k] = $case.Files[$k] } }
+                $without.Contains($file) | Should -BeFalse
+                $r = & $script:Run $id $without
+                $r.status | Should -Be 'notEvaluated' -Because "$id has no answer with $file gone, on evidence it $($case.Name) on whole: $($r.reason)"
+            }
         }
     }
 }

@@ -447,10 +447,10 @@ function Get-PostureCaFact {
     # under the limit.
     $partial = @{}
     $takenAt = ConvertTo-PostureUtcDateTime (Get-PostureValue $snap.Metadata 'timestampUtc')
-    foreach ($pile in @(@{ id = 'CA-006'; state = 'reportOnly'; what = 'policy(ies) in report-only'; days = [int]$t.reportOnlyMaxDays }, @{ id = 'CA-014'; state = 'disabled'; what = 'disabled policy(ies)'; days = [int]$t.disabledMaxDays })) {
+    foreach ($pile in @(@{ id = 'CA-006'; state = 'reportOnly'; one = 'policy in report-only'; many = 'policies in report-only'; days = [int]$t.reportOnlyMaxDays }, @{ id = 'CA-014'; state = 'disabled'; one = 'disabled policy'; many = 'disabled policies'; days = [int]$t.disabledMaxDays })) {
         $undated = @($policies | Where-Object { $_.state -eq $pile.state -and $null -eq (Get-PostureCaLastChange -Policy $_) -and -not ($_.created -and [Math]::Floor(($takenAt - $_.created).TotalDays) -le $pile.days) })
         if ($undated.Count -eq 0) { continue }
-        $who = "$($undated.Count) $($pile.what) in policies.json do not say when they were last changed (modifiedDateTime): $(@($undated | ForEach-Object { $_.name } | Sort-Object | Select-Object -First 5) -join ', ')$(if ($undated.Count -gt 5) { " and $($undated.Count - 5) more" })"
+        $who = "$($undated.Count) $(if ($undated.Count -eq 1) { "$($pile.one) in policies.json does not say when it was" } else { "$($pile.many) in policies.json do not say when they were" }) last changed (modifiedDateTime): $(@($undated | ForEach-Object { $_.name } | Sort-Object | Select-Object -First 5) -join ', ')$(if ($undated.Count -gt 5) { " and $($undated.Count - 5) more" })"
         $partial[$pile.id] = @{
             note     = "Judged on the policies that say when they were last changed; $who."
             noAnswer = "None of the policies that say when they were last changed is past the $($pile.days) days, but $who. $again"
@@ -641,7 +641,7 @@ function Get-PostureCaFact {
     else {
         # No pattern configured: look for a convention in the names themselves. A structured name starts with a short
         # prefix and a number, or an upper-case tag, followed by a separator (CA-001-..., CA01 ..., GRANT-...). Eight in ten
-        # or more names structured counts as a convention; the rest are the finding either way. Connor, 2026-10-15: a
+        # or more names structured counts as a convention; the rest are the finding either way. Decided 2026-10-15: a
         # tenant without a convention is a finding, not an unevaluated check.
         $structured = '^([A-Za-z]{1,8}[-_ ]?\d{1,4}[-_ :]|[A-Z]{2,8}[-_:])'
         $named = @($policies | Where-Object { $_.name -cmatch $structured })   # case-sensitive: an upper-case tag, not a word like Sign-in

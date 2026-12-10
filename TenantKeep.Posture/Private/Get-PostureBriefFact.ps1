@@ -204,6 +204,8 @@ function Get-PostureBriefFact {
                 elseif ($name -eq 'An Azure subscription') {
                     if ($enabledSubs.Count) { $stand = @{ state = 'held'; evidence = "az-01-subscriptions.json: $($enabledSubs.Count) enabled subscription$(if ($enabledSubs.Count -ne 1) { 's' }) the run could read." } }
                     elseif ($subRows.Count) { $stand = @{ state = 'unknown'; evidence = "az-01-subscriptions.json: $($subRows.Count) listed, and none of them is said to be enabled." } }
+                    # Read whole and empty: the account could see no subscription, which is something read, not nothing.
+                    elseif ($null -ne (& $load 'az-01-subscriptions')) { $stand = @{ state = 'unknown'; evidence = 'az-01-subscriptions.json lists no subscription the account could see.' } }
                 }
                 elseif ($name -eq 'Microsoft Sentinel') {
                     $spaces = @((& $load 'az-15-sentinel') | Where-Object { $_ })
@@ -332,9 +334,6 @@ function Get-PostureBriefFact {
             requires = @($requires.get_Values()); waits = $waits; hardware = $hardware; projectOf = $projectOf; projectName = $projectName
             size = @(foreach ($s in $size) { [ordered]@{ name = $s[0]; value = $s[1]; evidence = $s[2] } })
             licencesRead = [bool]($skuRows.Count -gt 0); licenceList = $listState
-            # az-01-subscriptions.json is there, whole and not left from an earlier attempt, and was read (it can be,
-            # in a partial or hand-made run, where the run plan says Azure was skipped).
-            azureListRead = [bool]($null -ne (& $load 'az-01-subscriptions'))
         }
         answers = [ordered]@{ profile = @($answers); products = $products; unknownGoals = @($goalSort.unknown); present = [bool]$OrgProfile['present'] }
     }

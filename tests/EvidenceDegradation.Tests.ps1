@@ -477,7 +477,7 @@ Describe 'One evidence file read in part, each in turn' {
 # With a profile that names none, it does, and taking 01-subscribed-skus away leaves the licences not known. Until
 # 2026-12-04 that lifted the licence gate, and a check that was not applicable for the licence came back with a
 # verdict (CA-026 and CA-027 failed, GV-005 and ID-087 passed, on this tenant): a feature the tenant may not hold read
-# as a finding or a pass. Connor's decision that day: "Missing licence data gives notEvaluated for licence-gated
+# as a finding or a pass. The decision that day: "Missing licence data gives notEvaluated for licence-gated
 # checks." So no check that names a licence keeps or gains a verdict, each such check that was judged or not
 # applicable for the licence says the licences are not known, and the checks that name none keep their answer.
 Describe 'The subscription list taken away, with a profile that names no licences' {

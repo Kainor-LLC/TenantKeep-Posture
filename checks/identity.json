@@ -3872,9 +3872,15 @@
         "profile.json"
       ],
       "evidenceOptional": [
-        "az-25-managed-identity-federated-credentials.json",
+        "10-app-federated-credentials-summary.json",
         "az-25-managed-identity-federated-credentials-summary.json",
         "profile.json"
+      ],
+      "evidenceAnyOf": [
+        [
+          "10-app-federated-credentials.json",
+          "az-25-managed-identity-federated-credentials.json"
+        ]
       ],
       "pass": "facts.federatedCredentialsRenameable == 0",
       "affected": "facts.federatedCredentialsRenameable",

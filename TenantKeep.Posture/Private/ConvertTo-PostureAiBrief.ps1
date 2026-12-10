@@ -170,16 +170,13 @@ function New-PostureAiBriefText {
     $azureGated = @($results | Where-Object { $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Profile: azure is *' }).Count
     # Everything the collection's own question says: how many checks wait for it (left out when the question already
     # gave the same count, $Said), how many more would apply, its note, who and how. A run plan that skipped Azure
-    # while az-01-subscriptions.json was read all the same (a partial or hand-made run) is said as both.
+    # while az-01-subscriptions.json was read all the same (a partial or hand-made run) is said as both, in the
+    # completion row's own note (Get-PostureCompletion), which the HTML and Markdown reports show as well.
     $azureCollect = {
         param([object] $Said)
         $t = $azureRow[0]
         $command = $(if ([string]$t.get -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { ConvertTo-PostureMarkdownText (& $clean $t.get) -As TableCommand } else { & $esc $t.get })
         $note = ([string]$t.note).Trim()
-        if ([bool](& $v $facts 'azureListRead')) {
-            if ($note -match '^Skipped when the run started: (.*)$') { $note = "The run plan says Azure was skipped when the run started ($($Matches[1].Trim().TrimEnd('.'))), yet az-01-subscriptions.json is in the evidence and was read" }
-            else { $note = $note -replace '^Waiting on the profile, which says azure: none, so Azure was not read\.', 'The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions.json is in the evidence and was read.' }
-        }
         $count = $(if ($null -ne $t.checks -and -not ($null -ne $Said -and [long]$t.checks -eq [long]$Said)) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for the Azure collection. " })
         $more = $(if ($azureGated) { "Up to $(& $many $azureGated 'more check applies' 'more checks apply') once the profile names Azure. " })
         "$count$more$(if ($note) { "$(& $esc $note.TrimEnd('.')). " })$(if ($t.who) { "Who: $(& $esc $t.who). " })How: $command"

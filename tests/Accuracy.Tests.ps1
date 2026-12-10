@@ -6,8 +6,8 @@
 # (References, EvidenceDegradation, PropertyContract, PartialReadFixture) and which those tests use. Here:
 #   1. the committed page is what the generator writes now, so it cannot go stale;
 #   2. every shipped check has a row;
-#   3. the page claims only what a test shows: take away a fixture, a name on PropertyContract's or
-#      PartialReadFixture's list or a check's answer in the tenant, and the column that rested on it says no.
+#   3. the page claims only what a test shows: take away a fixture, a name on PropertyContract's list or on one of
+#      PartialReadFixture's two lists or a check's answer in the tenant, and the column that rested on it says no.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     Set-StrictMode -Version Latest
@@ -145,6 +145,30 @@ Describe 'The page claims only what a test shows' {
         $file = Join-Path $script:Work 'NoPartialList.Tests.ps1'
         [System.IO.File]::WriteAllText($file, "Describe 'x' { It 'y' { } }")
         { Get-PartialReadFixtureCheck -Path $file } | Should -Throw '*expected one*'
+    }
+
+    It 'shows a check losing its answer when a file is gone from its own fixture in PartialReadFixture.Tests.ps1, and no once the test no longer lists it' {
+        # EP-009 has no answer in the tenant, so only its own fixture shows it losing its answer when a file is gone.
+        $id = 'EP-009'
+        $script:Baseline.Status[$id] | Should -Not -BeIn 'pass', 'fail' -Because "$id is shown by its fixture here, not by the tenant"
+        (& $script:Row $script:Page $id).Missing | Should -Be 'yes'
+        & $script:GapIds $script:Page.Markdown 'Not shown losing its answer when a file it needs is gone' | Should -Not -Contain $id
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:Repo 'tests' 'PartialReadFixture.Tests.ps1'))
+        $name = [regex]::Escape("'shows <_> losing its answer when a file it needs is gone'")
+        $without = [regex]::Replace($text, "($name -ForEach @\()'$id'\)", "`$1'XX-000')")
+        $without | Should -Not -Be $text
+        $file = Join-Path $script:Work 'MissingFileFixture.Tests.ps1'
+        [System.IO.File]::WriteAllText($file, $without)
+        $page = Get-AccuracyPage -Root $script:Repo -Baseline $script:Baseline -PartialReadFixture $file
+        (& $script:Row $page $id).Missing | Should -Be 'no'
+        (& $script:Row $page $id).Partial | Should -Be 'never passes' -Because 'the read-in-part list still names it'
+        & $script:GapIds $page.Markdown 'Not shown losing its answer when a file it needs is gone' | Should -Contain $id
+    }
+
+    It 'refuses a PartialReadFixture.Tests.ps1 that has no missing-file list to read, rather than marking every check no' {
+        $file = Join-Path $script:Work 'NoMissingList.Tests.ps1'
+        [System.IO.File]::WriteAllText($file, "Describe 'x' { It 'y' { } }")
+        { Get-MissingFileFixtureCheck -Path $file } | Should -Throw '*expected one*'
     }
 
     It 'marks a check no for a missing file once a file it needs is not in the tenant' {

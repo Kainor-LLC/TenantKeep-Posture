@@ -90,7 +90,15 @@ function Get-PostureCompletion {
             if (-not $wasSkipped -and ($collector -in $finished -or $anyFile)) { continue }
             # Azure left out because the profile says the tenant has none: the checks wait on that answer, which only
             # the admin can change, so the row says how rather than calling the domain not applicable.
-            if ($wasSkipped -and $collector -eq 'Azure' -and [string]$skipped[$collector] -match '(?i)^\s*(the )?profile says azure: none') { $note = 'Waiting on the profile, which says azure: none, so Azure was not read. If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.' }
+            # A partial or hand-made run can hold the Azure subscription list though the plan skipped Azure: the note
+            # says both, that the plan skipped it and that the list was read, as ai-brief.md does. Whole and not left
+            # from an earlier attempt ($present leaves those out), not read in part.
+            $wereRead = $(if ($collector -eq 'Azure' -and $present.Contains('az-01-subscriptions') -and 'az-01-subscriptions' -notin @(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name })) { 'az-01-subscriptions.json is in the evidence and was read' })
+            $profileNone = $wasSkipped -and $collector -eq 'Azure' -and [string]$skipped[$collector] -match '(?i)^\s*(the )?profile says azure: none'
+            $afterNone = 'If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.'
+            if ($profileNone -and $wereRead) { $note = "The run plan says Azure was skipped as the profile says azure: none, yet $wereRead. $afterNone" }
+            elseif ($profileNone) { $note = "Waiting on the profile, which says azure: none, so Azure was not read. $afterNone" }
+            elseif ($wasSkipped -and $wereRead) { $note = "The run plan says $collector was skipped when the run started ($((Resolve-PostureResumeCommand -Text ([string]$skipped[$collector]) -Folder $layout.root -Stored).Trim().TrimEnd('.'))), yet $wereRead." }
             elseif ($wasSkipped) { $note = "Skipped when the run started: $(Resolve-PostureResumeCommand -Text ([string]$skipped[$collector]) -Folder $layout.root -Stored)" } elseif ($count -eq 0) { continue } else { $note = 'Not collected in this run.' }
         }
         elseif ($count -eq 0) { continue }

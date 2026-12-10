@@ -58,7 +58,9 @@ Describe 'Federated identity credentials that trust a subject someone can rename
         }
         $script:JudgeCredentials = {
             param([object[]] $Rows, [hashtable] $Summary = @{ Applications = 3; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }, [object[]] $Identities = @(), [hashtable] $IdentitySummary = $script:NoIdentity, [hashtable] $Extra = @{})
-            $files = @{ '10-app-federated-credentials' = @($Rows) }
+            # -Rows $null leaves the app registrations' file out, as -Identities $null leaves the managed identities' out.
+            $files = @{}
+            if ($null -ne $Rows) { $files['10-app-federated-credentials'] = @($Rows) }
             if ($null -ne $Summary) { $files['10-app-federated-credentials-summary'] = $Summary }
             if ($null -ne $Identities) { $files['az-25-managed-identity-federated-credentials'] = @($Identities) }
             if ($null -ne $IdentitySummary) { $files['az-25-managed-identity-federated-credentials-summary'] = $IdentitySummary }
@@ -284,12 +286,70 @@ Describe 'Federated identity credentials that trust a subject someone can rename
         $r.status | Should -Be 'pass' -Because 'a managed identity holds a GitHub credential that was judged'
     }
 
-    It 'has no answer without <File>' -ForEach @(@{ File = '10-app-federated-credentials' }, @{ File = '10-app-federated-credentials-summary' }) {
-        $files = @{ '10-app-federated-credentials' = @((& $script:Credential 'weak' $script:GitHub 'repo:contoso/deploy:ref:refs/heads/main')); '10-app-federated-credentials-summary' = @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 } }
+    # The two kinds of holder are read alike: what was not read of one leaves a fail found in the other standing, with a
+    # note, and otherwise there is no answer. Before 2026-12-09 a missing app registration file or summary took the
+    # answer away whatever the managed identities showed, and a weak app registration read beside a missing summary.
+    It 'has no answer without <File>, with no managed identity read either' -ForEach @(@{ File = '10-app-federated-credentials' }, @{ File = '10-app-federated-credentials-summary' }) {
+        $files = @{ '10-app-federated-credentials' = @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production')); '10-app-federated-credentials-summary' = @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 } }
         $files.Remove($File)
         $r = (& $script:JudgeFiles 'identity' $files)['ID-088']
         $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Match ([regex]::Escape($File))
+        $r.reason | Should -Match ([regex]::Escape("$File.json"))
+    }
+
+    It 'keeps the fail of an app registration read beside a missing summary, and says what was not read' {
+        $r = & $script:JudgeCredentials @((& $script:Credential 'weak' $script:GitHub 'repo:contoso/deploy:ref:refs/heads/main')) $null
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected | ForEach-Object { $_.name }) | Should -Be @('Deploy pipeline: weak')
+        "$($r.judgedOnPart)" | Should -Match '10-app-federated-credentials-summary\.json was not collected'
+    }
+
+    It 'keeps the fail of a managed identity when the app registrations were not read (<What>), and says what was not read' -ForEach @(
+        @{ What = 'no app registration file'; Rows = $null; Summary = $null; Match = '10-app-federated-credentials\.json was not collected' }
+        @{ What = 'no app registration summary'; Rows = @(); Summary = $null; Match = '10-app-federated-credentials-summary\.json was not collected' }
+    ) {
+        $identities = @((& $script:IdentityCredential 'gh-main' $script:GitHub 'repo:owner/repo:ref:refs/heads/main'))
+        $files = @{ 'az-25-managed-identity-federated-credentials' = $identities; 'az-25-managed-identity-federated-credentials-summary' = @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 } }
+        if ($null -ne $Rows) { $files['10-app-federated-credentials'] = @($Rows) }
+        $r = (& $script:JudgeFiles 'identity' $files)['ID-088']
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected | ForEach-Object { $_.name }) | Should -Be @('managed identity id-deploy: gh-main')
+        "$($r.judgedOnPart)" | Should -Match $Match
+    }
+
+    It 'has no answer for clean managed identities when the app registrations were not read: <What>' -ForEach @(
+        @{ What = 'no app registration file'; Rows = $null; Summary = $null; Match = '10-app-federated-credentials\.json was not collected' }
+        @{ What = 'no app registration summary'; Rows = @(); Summary = $null; Match = '10-app-federated-credentials-summary\.json was not collected' }
+    ) {
+        $identities = @((& $script:IdentityCredential 'ok' $script:GitHub 'repo:owner@1/repo@2:ref:refs/heads/main'))
+        $files = @{ 'az-25-managed-identity-federated-credentials' = $identities; 'az-25-managed-identity-federated-credentials-summary' = @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 } }
+        if ($null -ne $Rows) { $files['10-app-federated-credentials'] = @($Rows) }
+        $r = (& $script:JudgeFiles 'identity' $files)['ID-088']
+        $r.status | Should -Be 'notEvaluated' -Because 'an app registration that was not read could trust a path that can be renamed'
+        $r.reason | Should -Match $Match
+        $r.reason | Should -Match 'Collect Entra again'
+    }
+
+    It 'has no answer for clean managed identities when the app registration file was read in part' {
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        & $script:Write $dir '10-app-federated-credentials' @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        & $script:Write $dir '10-app-federated-credentials-summary' @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        & $script:Write $dir 'az-25-managed-identity-federated-credentials' @((& $script:IdentityCredential 'ok' $script:GitHub 'repo:owner@1/repo@2:ref:refs/heads/main'))
+        & $script:Write $dir 'az-25-managed-identity-federated-credentials-summary' @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        # The journal says the step wrote the file and then failed.
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            @{ kind = 'step'; state = 'started'; collector = 'Entra'; step = 'Federated identity credentials' }
+            @{ kind = 'file'; name = '10-app-federated-credentials'; rows = 1; bytes = 100; collector = 'Entra'; step = 'Federated identity credentials' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Entra'; step = 'Federated identity credentials'; cause = 'throttled'; message = 'The run stopped.' }
+        ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed')
+        $r = @((Invoke-PostureChecks -Evidence $dir -Domain identity -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match '10-app-federated-credentials\.json was read in part'
     }
 }
 

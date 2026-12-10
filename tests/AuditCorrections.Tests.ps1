@@ -601,7 +601,9 @@ Describe 'A reason that names several policies says of each only what is true of
     It 'says a count that is no number is a row this version of the collector does not write' {
         InModuleScope TenantKeep.Posture {
             $said = Get-PostureUnknownReachText -Sources @(, @{ name = 'A'; kind = 'policy'; causes = @('noCount') })
-            $said.reason | Should -Match 'A does not give its count of assignments as a number, which this version of the collector does not write\.'
+            $said.reason | Should -Match 'A does not give its count of assignments as a number; this version of the collector writes no such row\.'
+            $said = Get-PostureUnknownReachText -Sources @(, @{ name = 'A'; kind = 'policy'; causes = @('disagree') })
+            $said.reason | Should -Match 'A has a count of assignments that its targets do not bear out; this version of the collector writes no such row\.'
             $said.reason | Should -Not -Match 'always writes' -Because 'the collector leaves the count out when it does not know it'
         }
     }
@@ -628,5 +630,17 @@ Describe 'A reason that names several policies says of each only what is true of
         $r = & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @($shut, $kind) }
         $r.reason | Should -Match 'A platform restriction in 09-intune-enrollment-restrictions\.json says otherwise than the rest'
         $r.reason | Should -Match "Check the restriction's assignments and priority in Intune\."
+    }
+
+    It 'lists as many restrictions as it counts when two read alike (DEV-009)' {
+        # Two restrictions with no name and the same reason: the lead counts two, so the list names two, told apart
+        # by their ids, rather than one line for both.
+        $shut = & $script:Default @{ windowsPersonalBlocked = $true }
+        $a = & $script:Single 'windows' @{ Id = 'k1'; Priority = 2; Targets = @('unknown'); windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }; $a.Remove('Assignments'); $a.Remove('DisplayName')
+        $b = & $script:Single 'windows' @{ Id = 'k2'; Priority = 3; Targets = @('unknown'); windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }; $b.Remove('Assignments'); $b.Remove('DisplayName')
+        $r = & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @($shut, $a, $b) }
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match '2 platform restrictions in 09-intune-enrollment-restrictions\.json say otherwise than the rest'
+        $r.reason | Should -Match 'one with no name \(id k1\) is assigned to a target of a kind the collector does not know; one with no name \(id k2\) is assigned to a target of a kind the collector does not know\.'
     }
 }

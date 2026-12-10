@@ -178,9 +178,9 @@ Describe 'A policy that does not say when it was last changed (CA-006, CA-014)' 
     ) {
         $by = & $script:Undated "all-$($Case -replace '\W', '-')" $Change
         $by['CA-006'].status | Should -Be 'notEvaluated'
-        $by['CA-006'].reason | Should -Match '2 policy\(ies\) in report-only .*\(modifiedDateTime\).*Sign-in risk: require MFA'
+        $by['CA-006'].reason | Should -Match '2 policies in report-only in policies\.json do not say when they were last changed \(modifiedDateTime\).*Sign-in risk: require MFA'
         $by['CA-014'].status | Should -Be 'notEvaluated'
-        $by['CA-014'].reason | Should -Match '1 disabled policy\(ies\) .*\(modifiedDateTime\).*CA-006-WorkloadIDs'
+        $by['CA-014'].reason | Should -Match '1 disabled policy in policies\.json does not say when it was last changed \(modifiedDateTime\).*CA-006-WorkloadIDs'
     }
 
     It 'counts from the creation date when the date is sent empty, which is a policy nobody changed since' {
@@ -201,7 +201,7 @@ Describe 'A policy that does not say when it was last changed (CA-006, CA-014)' 
         $by = & $script:Undated 'one' { param($p) if ($p['id'] -eq 'p-004') { $p.Remove('modifiedDateTime') } }
         $by['CA-006'].status | Should -Be 'fail'
         @($by['CA-006'].affected.name) | Should -Be @('Sign-in risk: require MFA (report-only pilot)')
-        $by['CA-006'].judgedOnPart | Should -Match '1 policy\(ies\) in report-only .*CA-004-Guests'
+        $by['CA-006'].judgedOnPart | Should -Match '1 policy in report-only in policies\.json does not say when it was last changed \(modifiedDateTime\): CA-004-Guests'
         $by['CA-014'].status | Should -Be 'fail'
         $by['CA-014'].judgedOnPart | Should -BeNullOrEmpty -Because 'the disabled policy says when it was changed'
     }
