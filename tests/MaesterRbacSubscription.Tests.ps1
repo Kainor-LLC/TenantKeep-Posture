@@ -153,6 +153,21 @@ Describe 'Apps scoped by Exchange RBAC for Applications that hold an overlapping
             $r.affected[0].detail | Should -Not -Match 'no application access policy limits it'
         }
 
+        It 'says a deny policy for every app (*) was not counted as limiting, rather than that no policy limits the app' {
+            # A DenyAccess policy for * keeps every app from its group's members and leaves every other mailbox reached:
+            # the app still fails, and the detail must not state that no policy names it.
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'DenyAccess' '*' 'Board'))
+            $r.status | Should -Be 'fail' -Because $r.reason
+            $r.affected[0].detail | Should -Match ([regex]::Escape('for every mailbox; no application access policy names it, and a deny policy for every app (*) is not counted as limiting it'))
+            $r.affected[0].detail | Should -Not -Match 'no application access policy limits it'
+        }
+
+        It 'names the app''s own deny and a restrict policy for every app (*) in one sentence' {
+            $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) @((& $script:Grant 'Mail.Read')) -Policies @((& $script:Policy 'DenyAccess' 'app-arch' 'Board'), (& $script:Policy 'RestrictAccess' '*' 'Everyone'))
+            $r.status | Should -Be 'fail' -Because $r.reason
+            $r.affected[0].detail | Should -Match ([regex]::Escape('for every mailbox; its application access policy only denies it the mailboxes in Board, and a policy for every app (*) is not counted'))
+        }
+
         It 'keeps a restricted app on the list for <Detail>, which an application access policy is not counted as limiting' -ForEach @(
             @{ Role = 'Application Mail.Read'; Grant = $null; Exo = 'full_access_as_app'; Detail = 'full_access_as_app' }
             @{ Role = 'Application MailboxItem.Read'; Grant = 'MailboxItem.Read.All'; Exo = $null; Detail = 'MailboxItem.Read.All' }
@@ -346,12 +361,26 @@ Describe 'The reads the two checks rest on' {
             Mock -ModuleName TenantKeep.Posture Test-PostureExoSession { $true }
             Mock -ModuleName TenantKeep.Posture Resolve-PostureDnsRecord { @() }
             # Every cmdlet answers from the fixture. TKP_TEST_APPRBAC=refused: the read of the applications' assignments is refused;
-            # policies-refused: the read of the application access policies is.
+            # policies-refused: the read of the application access policies is. policies-none-type and policies-none-message:
+            # it fails as Maester 3.0.0 expects in an organisation with no policy, by the remote error's type name or by
+            # Exchange's message that the object couldn't be found.
             Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand {
                 . $env:TKP_EXO_FIXTURE
                 $p = $(if ($PesterBoundParameters.ContainsKey('Parameters')) { $PesterBoundParameters['Parameters'] } else { @{} })
                 if ($Name -eq 'Get-ManagementRoleAssignment' -and $p['RoleAssigneeType'] -eq 'ServicePrincipal' -and $env:TKP_TEST_APPRBAC -eq 'refused') { throw 'Access denied: the role assignments of applications' }
                 if ($Name -eq 'Get-ApplicationAccessPolicy' -and $env:TKP_TEST_APPRBAC -eq 'policies-refused') { throw 'Access denied: the application access policies' }
+                if ($Name -eq 'Get-ApplicationAccessPolicy' -and $env:TKP_TEST_APPRBAC -eq 'policies-none-type') {
+                    $e = [System.Exception]::new('Localised text that names no object')
+                    $e.Data['RemoteException'] = [pscustomobject]@{ TypeName = 'Microsoft.Exchange.Configuration.Tasks.ManagementObjectNotFoundException' }
+                    throw $e
+                }
+                if ($Name -eq 'Get-ApplicationAccessPolicy' -and $env:TKP_TEST_APPRBAC -eq 'policies-other-type') {
+                    $e = [System.Exception]::new("The operation couldn't be performed because object 'Archive staff' couldn't be found on 'EXCH01.contoso.example'.")
+                    $e.Data['RemoteException'] = [pscustomobject]@{ TypeName = 'Microsoft.Exchange.Configuration.Tasks.ManagementObjectNotReadableException' }
+                    throw $e
+                }
+                if ($Name -eq 'Get-ApplicationAccessPolicy' -and $env:TKP_TEST_APPRBAC -eq 'policies-no-object') { throw "The tenant's directory couldn't be found." }
+                if ($Name -eq 'Get-ApplicationAccessPolicy' -and $env:TKP_TEST_APPRBAC -eq 'policies-none-message') { throw "The operation couldn't be performed because object 'contoso.onmicrosoft.com\\*' couldn't be found on 'EXCH01.contoso.example'." }
                 $items = @(Get-ExchangeFixtureObject -Name $Name -Parameters $p)
                 if ($PesterBoundParameters.ContainsKey('OnItem')) { foreach ($i in $items) { & $PesterBoundParameters['OnItem'] $i }; return }
                 $items
@@ -405,6 +434,31 @@ Describe 'The reads the two checks rest on' {
             @($r.Errors | Where-Object { $_ -like 'Application access policies ::*Access denied*' }).Count | Should -Be 1
             Join-Path $r.Folder 'exo-08-app-access-policies.json' | Should -Not -Exist
             Join-Path $r.Folder 'exo-08-app-role-assignments.json' | Should -Exist
+        }
+
+        It 'fails the step and writes no policy file on <What>' -ForEach @(
+            @{ What = 'a remote error of another type whose message says couldn''t be found'; Mode = 'policies-other-type' }
+            @{ What = 'an untyped couldn''t be found that names no object'; Mode = 'policies-no-object' }
+        ) {
+            # A wrong empty list would be a whole file, and every app would read as limited by no policy.
+            $env:TKP_TEST_APPRBAC = $Mode
+            try { $r = & $script:CollectExo "exo-$Mode" }
+            finally { Remove-Item Env:TKP_TEST_APPRBAC -ErrorAction SilentlyContinue }
+            @($r.Errors | Where-Object { $_ -like "Application access policies ::*couldn't be found*" }).Count | Should -Be 1
+            Join-Path $r.Folder 'exo-08-app-access-policies.json' | Should -Not -Exist
+        }
+
+        It 'writes an empty policy list when Exchange answers that no policy exists, by <What>' -ForEach @(
+            @{ What = 'the type name of the remote error'; Mode = 'policies-none-type' }
+            @{ What = 'the message that the object couldn''t be found'; Mode = 'policies-none-message' }
+        ) {
+            $env:TKP_TEST_APPRBAC = $Mode
+            try { $r = & $script:CollectExo "exo-$Mode" }
+            finally { Remove-Item Env:TKP_TEST_APPRBAC -ErrorAction SilentlyContinue }
+            @($r.Errors | Where-Object { $_ -like 'Application access policies*' }) | Should -BeNullOrEmpty
+            $file = Join-Path $r.Folder 'exo-08-app-access-policies.json'
+            $file | Should -Exist
+            @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable).Count | Should -Be 0
         }
     }
 

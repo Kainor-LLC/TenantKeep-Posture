@@ -38,15 +38,15 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 
 | Proof | Checks |
 |---|---|
-| Checks shipped | 580 |
-| Fails on a violation fixture | 272 |
-| Passes on the compliant base of a fixture | 272 |
-| No answer when a file it needs is missing: every file | 485 |
+| Checks shipped | 581 |
+| Fails on a violation fixture | 273 |
+| Passes on the compliant base of a fixture | 273 |
+| No answer when a file it needs is missing: every file | 486 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
-| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 439 |
+| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 440 |
 | Read in part: no answer | 471 |
-| Read in part: findings stand, never passes | 22 |
+| Read in part: findings stand, never passes | 23 |
 
 ## Every check
 
@@ -330,7 +330,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-064 | Android work apps set minimum versions and limit offline access | Maester MT.1247, Maester MT.1248 | yes | yes | yes | no answer |
 | EP-065 | Android work apps act on the device threat level | Maester MT.1249 | yes | yes | yes | no answer |
 
-### Email security (50)
+### Email security (51)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -384,6 +384,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EM-048 | Impersonation protection for partner domains | SCuBA MS.SECURITYSUITE.2.3v1 | yes | yes | yes | no answer |
 | EM-049 | Every part of Teams protection is on | Zero Trust 41114 | yes | yes | yes | no answer |
 | EM-050 | No app limited to some mailboxes holds the same access to every mailbox | Maester MT.1252 | yes | yes | yes | never passes |
+| EM-051 | Every app with a mail, calendar or contacts permission in Entra is restricted by an application access policy | Maester MT.1058 | yes | yes | yes | never passes |
 
 ### Data protection (27)
 

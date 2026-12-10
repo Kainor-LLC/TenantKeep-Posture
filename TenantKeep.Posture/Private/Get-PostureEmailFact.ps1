@@ -8,7 +8,8 @@ function Get-PostureEmailFact {
         simulation, ARC, internal sender malware notices, modern authentication, delicensing resiliency, mail
         from the onmicrosoft.com domain, exceptions to the built-in protection rule, the Tenant Allow/Block List's
         allow entries, Outlook add-ins people install themselves, impersonation protection for partner domains,
-        Teams protection, and apps limited to some mailboxes by RBAC for Applications that hold the same access to all.
+        Teams protection, apps limited to some mailboxes by RBAC for Applications that hold the same access to all, and
+        apps with a mail permission in Entra that no application access policy restricts.
     .DESCRIPTION
         Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation,
         fileFilterTypes.
@@ -16,8 +17,8 @@ function Get-PostureEmailFact {
         list read whole decides alone, by the SAFEDOCS service plan; otherwise a profile without E5 leaves it not
         known) and partnerDomains (EM-048).
         Also read: 01-subscribed-skus, as Maester reads it, for EM-043 (more than 5,000 Exchange licences) and EM-044
-        (Defender for Office 365 Plan 2); and for EM-050 the Entra collector's 10-graph-app-permissions,
-        10-exchange-sharepoint-app-permissions and 10-service-principals (a row at a time, by id).
+        (Defender for Office 365 Plan 2); and for EM-050 and EM-051 the Entra collector's 10-graph-app-permissions,
+        10-exchange-sharepoint-app-permissions (EM-050 only) and 10-service-principals (a row at a time, by id).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -1267,6 +1268,35 @@ function Get-PostureEmailFact {
     # still fails.
     $appRbac = & $load 'exo-08-app-role-assignments'
     $graphGrants = & $load '10-graph-app-permissions'
+    # The application access policies by application id, read once for EM-050 and EM-051: the groups each app is
+    # restricted to or denied, the apps a policy names without saying which of the two it does, and whether a policy
+    # does not say which app it is for. A file read in part is still parsed, so that a restriction found in it counts;
+    # $aapWhy says the rest is not known.
+    $aap = & $load 'exo-08-app-access-policies'
+    $aapWhy = $(if ($null -eq $aap) { 'exo-08-app-access-policies.json was not collected' } elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq 'exo-08-app-access-policies' }).Count -gt 0) { 'exo-08-app-access-policies.json was read in part' })
+    $restricted = @{}; $denied = @{}; $rightUnsaid = @{}; $noApp = $false
+    foreach ($p in @(& $rows $aap)) {
+        $ids = @(@(Get-PostureValue $p 'AppId') | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+        if ($ids.Count -eq 0) { $noApp = $true; continue }
+        $right = Get-PostureText $p 'AccessRight'
+        $group = $(if (Get-PostureText $p 'ScopeName') { Get-PostureText $p 'ScopeName' } elseif (Get-PostureText $p 'ScopeIdentity') { Get-PostureText $p 'ScopeIdentity' } else { 'a group' })
+        $into = $(if ($right -eq 'RestrictAccess') { $restricted } elseif ($right -eq 'DenyAccess') { $denied } else { $rightUnsaid })
+        foreach ($id in $ids) { if (-not $into.ContainsKey($id)) { $into[$id] = [System.Collections.Generic.List[string]]::new() }; $into[$id].Add($group) }
+    }
+    # The permissions a policy limits, as Microsoft's Graph page listed them and Maester 3.0.0 reads them (the comment above).
+    $policyLimits = 'Mail.Read', 'Mail.ReadBasic', 'Mail.ReadBasic.All', 'Mail.ReadWrite', 'Mail.Send', 'MailboxSettings.Read', 'MailboxSettings.ReadWrite', 'Calendars.Read', 'Calendars.ReadWrite', 'Contacts.Read', 'Contacts.ReadWrite'
+    # Why an app no policy is counted as limiting is listed: its own deny, or none for it, and a policy for every app
+    # (*), restrict or deny, which neither check counts. Said so, rather than that no policy limits the app.
+    $notLimitedBecause = {
+        param([string] $AppId)
+        $own = $(if ($AppId -and $denied.ContainsKey($AppId.ToLowerInvariant())) { @($denied[$AppId.ToLowerInvariant()] | Sort-Object -Unique) -join ', ' })
+        $allRestrict = $restricted.ContainsKey('*'); $allDeny = $denied.ContainsKey('*')
+        $said = $(if ($own) { "its application access policy only denies it the mailboxes in $own" } elseif ($allRestrict -or $allDeny) { 'no application access policy names it' } else { 'no application access policy limits it' })
+        if ($allRestrict -and $allDeny) { $said += ', and a policy and a deny policy for every app (*) are not counted' }
+        elseif ($allRestrict) { $said += ', and a policy for every app (*) is not counted' }
+        elseif ($allDeny) { $said += ', and a deny policy for every app (*) is not counted as limiting it' }
+        $said
+    }
     if ($null -eq $appRbac) { & $missing @('EM-050') 'exo-08-app-role-assignments' }
     elseif ($null -eq $graphGrants) { $notEvaluated['EM-050'] = "10-graph-app-permissions.json was not collected, so which applications hold a Microsoft Graph permission for every mailbox is not known (Invoke-PostureCollection -Collector Entra; check errors.txt)." }
     else {
@@ -1339,23 +1369,6 @@ function Get-PostureEmailFact {
                 & $hold $who.ToLowerInvariant() $what 'Office 365 Exchange Online'
             }
         }
-        # The application access policies by application id: the groups each app is restricted to or denied, and the apps
-        # a policy names without saying which of the two it does, and whether a policy does not say which app it is for.
-        $aap = & $load 'exo-08-app-access-policies'
-        $aapWhy = $(if ($null -eq $aap) { 'exo-08-app-access-policies.json was not collected' } elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq 'exo-08-app-access-policies' }).Count -gt 0) { 'exo-08-app-access-policies.json was read in part' })
-        $restricted = @{}; $denied = @{}; $rightUnsaid = @{}; $noApp = $false
-        if (-not $aapWhy) {
-            foreach ($p in @(& $rows $aap)) {
-                $ids = @(@(Get-PostureValue $p 'AppId') | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { ([string]$_).ToLowerInvariant() })
-                if ($ids.Count -eq 0) { $noApp = $true; continue }
-                $right = Get-PostureText $p 'AccessRight'
-                $group = $(if (Get-PostureText $p 'ScopeName') { Get-PostureText $p 'ScopeName' } elseif (Get-PostureText $p 'ScopeIdentity') { Get-PostureText $p 'ScopeIdentity' } else { 'a group' })
-                $into = $(if ($right -eq 'RestrictAccess') { $restricted } elseif ($right -eq 'DenyAccess') { $denied } else { $rightUnsaid })
-                foreach ($id in $ids) { if (-not $into.ContainsKey($id)) { $into[$id] = [System.Collections.Generic.List[string]]::new() }; $into[$id].Add($group) }
-            }
-        }
-        # The permissions a policy limits, as Microsoft's Graph page listed them (the comment above the check).
-        $policyLimits = 'Mail.Read', 'Mail.ReadBasic', 'Mail.ReadBasic.All', 'Mail.ReadWrite', 'Mail.Send', 'MailboxSettings.Read', 'MailboxSettings.ReadWrite', 'Calendars.Read', 'Calendars.ReadWrite', 'Contacts.Read', 'Contacts.ReadWrite'
         $undone = [System.Collections.Generic.List[object]]::new()
         foreach ($j in $judged) {
             $sp = $(if ($spById -and $spById.ContainsKey($j.app)) { $spById[$j.app] } elseif ($spByAppId -and $spByAppId.ContainsKey($j.app)) { $spByAppId[$j.app] })
@@ -1382,10 +1395,7 @@ function Get-PostureEmailFact {
             $open = @($hits | Where-Object { $null -eq $limited -and $_.limitable } | ForEach-Object { $_.text } | Sort-Object -Unique)
             if ($open.Count -gt 0) { $unknown.Add("whether an application access policy limits $name's $($open -join ', ') is not known: $why") }
             if ($shown.Count -eq 0) { continue }
-            $groups = $(if ($appId -and $denied.ContainsKey($appId.ToLowerInvariant())) { @($denied[$appId.ToLowerInvariant()] | Sort-Object -Unique) -join ', ' })
-            $everyApp = $restricted.ContainsKey('*')
-            $because = $(if ($limited -ne $false) { 'an application access policy is not counted as limiting these' } elseif ($groups) { "its application access policy only denies it the mailboxes in $groups" } elseif ($everyApp) { 'no application access policy names it' } else { 'no application access policy limits it' })
-            if ($limited -eq $false -and $everyApp) { $because += ', and a policy for every app (*) is not counted' }
+            $because = $(if ($limited -ne $false) { 'an application access policy is not counted as limiting these' } else { & $notLimitedBecause $appId })
             $undone.Add([ordered]@{ name = "$($name): $($j.role)"; detail = "scoped to $($j.scope), and holds $($shown -join ', ') in Entra, for every mailbox; $because" })
         }
         # A grant that could not be read matters only where there is a scope it could undo.
@@ -1398,6 +1408,82 @@ function Get-PostureEmailFact {
         elseif ($gaps.Count -gt 0) { $facts.appRbacScopesUndone = $null; $notEvaluated['EM-050'] = "No scoped app holds an overlapping permission for every mailbox among what could be read, but $($gaps -join '; '). Collect Exchange and Entra again ($(Get-PostureResumeCommand -Collector Exchange), $(Get-PostureResumeCommand -Collector Entra))." }
         elseif ($judged.Count -eq 0) { $facts.appRbacScopesUndone = $null; $notApplicable['EM-050'] = 'No app has an Exchange RBAC for Applications assignment that is on and limited to some mailboxes, so there is no scope a grant in Entra could undo.' }
         else { $facts.appRbacScopesUndone = 0 }
+    }
+
+    # EM-051 (Maester MT.1058): every app granted a Microsoft Graph mail, mailbox settings, calendar or contacts
+    # application permission in Entra, which reaches every mailbox, has an Exchange application access policy that
+    # restricts it. As Maester 3.0.0 reads it (Test-MtSpExchangeAppAccessPolicy): the eleven permissions of
+    # $policyLimits, held by any service principal, and a RestrictAccess policy whose application id is the app's own.
+    # A DenyAccess policy alone leaves every other mailbox reached, and Maester stopped counting it in 3.0; a policy
+    # for every app (*) does not match the app's id in Maester's test either. An app scoped by Exchange RBAC for
+    # Applications still holds the grant in Entra, which adds to the Exchange scope, so Maester fails it and so does
+    # this check (decided 2026-12-08); its detail names the assignment and says Microsoft recommends RBAC for
+    # Applications, where the fix is to remove the grant in Entra. The assignments only add to the detail. The grants
+    # and the policies are the ones EM-050 reads above.
+    if ($null -eq $graphGrants) { $notEvaluated['EM-051'] = "10-graph-app-permissions.json was not collected, so which applications hold a Microsoft Graph mail permission for every mailbox is not known (Invoke-PostureCollection -Collector Entra; check errors.txt)." }
+    else {
+        # Mail permissions by service principal, keyed in lower case, with the id as the file gives it.
+        $mailHeld = @{}; $mailIds = @{}; $mailNames = @{}; $mailGaps = [System.Collections.Generic.List[string]]::new()
+        foreach ($g in @(& $rows $graphGrants)) {
+            $who = Get-PostureText $g 'PrincipalId'; $what = Get-PostureText $g 'Permission'
+            if (-not $who -or -not $what) { $mailGaps.Add('a grant in 10-graph-app-permissions.json does not say who holds it, or what'); continue }
+            if ($what -notin $policyLimits) { continue }
+            $key = $who.ToLowerInvariant()
+            if (-not $mailHeld.ContainsKey($key)) { $mailHeld[$key] = [System.Collections.Generic.List[string]]::new(); $mailIds[$key] = $who; $mailNames[$key] = Get-PostureText $g 'PrincipalDisplayName' }
+            $mailHeld[$key].Add($what)
+        }
+        # Exchange RBAC for Applications assignments that are on and limited to some mailboxes, by the app they name (its
+        # service principal's object id or its application id): words for the detail only. One with no scope already
+        # reaches every mailbox in Exchange and limits nothing, so it is not named.
+        $rbacFor = @{}
+        foreach ($a in @(& $rows $appRbac)) {
+            $role = Get-PostureText $a 'Role'; $app = Get-PostureText $a 'App'
+            if (-not $role -or -not $app -or $role -notlike 'Application *' -or (Get-PostureFlag $a 'Enabled') -eq $false) { continue }
+            $scope = @('CustomResourceScope', 'RecipientAdministrativeUnitScope', 'RecipientGroupScope', 'RecipientOrganizationalUnitScope' | ForEach-Object { Get-PostureText $a $_ } | Where-Object { $_ } | Select-Object -First 1)
+            if ($scope.Count -eq 0) { continue }
+            $words = "$role, scoped to $($scope[0])"
+            $k = $app.ToLowerInvariant()
+            if (-not $rbacFor.ContainsKey($k)) { $rbacFor[$k] = [System.Collections.Generic.List[string]]::new() }
+            $rbacFor[$k].Add($words)
+        }
+        $mailSps = $(if ($mailHeld.get_Count() -gt 0) { Find-PostureEvidenceRow -Folder $Evidence -Name '10-service-principals' -Key 'Id' -Value @($mailIds.get_Values()) } else { @{} })
+        $unrestricted = [System.Collections.Generic.List[object]]::new(); $mailUnknown = [System.Collections.Generic.List[string]]::new()
+        foreach ($key in @($mailHeld.get_Keys())) {
+            $sp = $(if ($mailSps -and $mailSps.ContainsKey($mailIds[$key])) { $mailSps[$mailIds[$key]] })
+            $appId = $(if ($sp) { Get-PostureText $sp 'AppId' })
+            $name = $(if ($sp -and (Get-PostureText $sp 'DisplayName')) { Get-PostureText $sp 'DisplayName' } elseif ($mailNames[$key]) { $mailNames[$key] } else { $mailIds[$key] })
+            # Restricted, not restricted, or not known (and why). Without the app's id, only a tenant whose policies
+            # restrict no app at all, and leave none unsaid, can be judged.
+            $limited = $null; $why = $null
+            if ($appId -and $restricted.ContainsKey($appId.ToLowerInvariant())) { $limited = $true }
+            elseif ($aapWhy) { $why = $aapWhy }
+            elseif ($noApp) { $why = 'an application access policy in exo-08-app-access-policies.json does not say which app it is for' }
+            elseif (-not $appId) {
+                if (@($restricted.get_Keys() | Where-Object { $_ -ne '*' }).Count -eq 0 -and $rightUnsaid.get_Count() -eq 0) { $limited = $false }
+                elseif (-not $sp) { $why = "the service principal of $name is not among those in 10-service-principals.json, so its application id, which application access policies name, is not known" }
+                else { $why = "the service principal of $name in 10-service-principals.json does not say its application id, which application access policies name" }
+            }
+            elseif ($rightUnsaid.ContainsKey($appId.ToLowerInvariant())) { $why = "an application access policy for $name does not say whether it restricts or denies" }
+            else { $limited = $false }
+            if ($null -eq $limited) { $mailUnknown.Add("whether an application access policy restricts $name is not known: $why"); continue }
+            if ($limited) { continue }
+            $perms = @($mailHeld[$key] | Sort-Object -Unique)
+            $detail = "holds $($perms -join ', ') on Microsoft Graph in Entra, for every mailbox; $(& $notLimitedBecause $appId)"
+            $scopes = @(@($mailIds[$key], $appId) | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() } | Where-Object { $rbacFor.ContainsKey($_) } | ForEach-Object { $rbacFor[$_] } | Sort-Object -Unique)
+            if ($scopes.Count -gt 0) { $detail += ". It is also scoped by Exchange RBAC for Applications ($($scopes -join '; ')), which Microsoft recommends in place of an application access policy, but the grant in Entra adds to that scope: where the Exchange role covers what the app needs, remove the permission in Entra rather than add a policy" }
+            $unrestricted.Add([ordered]@{ name = $name; detail = $detail })
+        }
+        # Grants read in part: an app found stays listed, but finding none says nothing of the grants not read.
+        if (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '10-graph-app-permissions' }).Count -gt 0) { $mailGaps.Add('10-graph-app-permissions.json was read in part, so an app with a mail permission may be among the grants not read') }
+        $mailGapsAll = @(@($mailUnknown) + @($mailGaps | Sort-Object -Unique))
+        $affected.mailAppsUnrestricted = @($unrestricted | Sort-Object { $_.name })
+        if ($unrestricted.Count -gt 0) {
+            $facts.mailAppsUnrestricted = $unrestricted.Count
+            if ($mailGapsAll.Count -gt 0) { $notes['EM-051'] = "Judged on the grants and policies that could be read; $($mailGapsAll -join '; ')." }
+        }
+        elseif ($mailGapsAll.Count -gt 0) { $facts.mailAppsUnrestricted = $null; $notEvaluated['EM-051'] = "No app with a mail permission is left without a restricting policy among what could be read, but $($mailGapsAll -join '; '). Collect Exchange and Entra again ($(Get-PostureResumeCommand -Collector Exchange), $(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($mailHeld.get_Count() -eq 0) { $facts.mailAppsUnrestricted = $null; $notApplicable['EM-051'] = 'No app holds a Microsoft Graph mail, mailbox settings, calendar or contacts application permission, so there is no grant an application access policy would restrict.' }
+        else { $facts.mailAppsUnrestricted = 0 }
     }
 
     # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.

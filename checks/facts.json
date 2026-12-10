@@ -791,6 +791,7 @@
     "iosStrongPasscode": "Every iPhone held to a strong passcode and a five-minute lock",
     "iosMinimumOsVersionSet": "Every iPhone held to a minimum iOS version",
     "appRbacScopesUndone": "Apps limited to some mailboxes that hold the same access to every mailbox",
+    "mailAppsUnrestricted": "Apps with a mail permission in Entra that no application access policy restricts",
     "subscriptionTransferDirectionsOpen": "Directions subscriptions may move in or out of the tenant"
   },
   "thresholds": {

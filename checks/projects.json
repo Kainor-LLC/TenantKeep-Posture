@@ -288,7 +288,7 @@
     {
       "id": "PJ-008",
       "name": "Apps and consent",
-      "what": "People cannot grant apps access on their own, a workflow takes their requests, no app holds a path to Global Administrator or a grant that undoes its mailbox scope, and app credentials, owners, redirect addresses and assignments are kept current.",
+      "what": "People cannot grant apps access on their own, a workflow takes their requests, no app holds a path to Global Administrator or a grant that undoes its mailbox scope, an app with a mail permission reaches only the mailboxes a policy gives it, and app credentials, owners, redirect addresses and assignments are kept current.",
       "checks": [
         "ID-008",
         "ID-009",
@@ -319,7 +319,8 @@
         "ID-086",
         "GV-018",
         "ID-088",
-        "EM-050"
+        "EM-050",
+        "EM-051"
       ],
       "needs": [
         {

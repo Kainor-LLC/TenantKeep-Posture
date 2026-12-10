@@ -2385,6 +2385,62 @@
         "Test-ServicePrincipalAuthorization -Identity <app id>",
         "Get-ApplicationAccessPolicy"
       ]
+    },
+    {
+      "id": "EM-051",
+      "domain": "email",
+      "title": "Every app with a mail, calendar or contacts permission in Entra is restricted by an application access policy",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-graph-app-permissions.json",
+        "exo-08-app-access-policies.json",
+        "10-service-principals.json",
+        "exo-08-app-role-assignments.json"
+      ],
+      "evidenceOptional": [
+        "exo-08-app-role-assignments.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.mailAppsUnrestricted == 0",
+      "affected": "facts.mailAppsUnrestricted",
+      "remediation": [
+        "For each app listed, decide which mailboxes it needs. Microsoft replaces application access policies with RBAC for Applications and advises against new ones, so move the app there where you can: in Exchange, assign it the application role it needs with a scope that holds only those mailboxes.",
+        "Then remove the Microsoft Graph permission named in Entra: Enterprise applications, the app, Security, Permissions, Admin consent, Revoke permission. An app with no such permission in Entra is off the list, and EM-050 checks it holds nothing in Entra that undoes its scope.",
+        "For an app that stays on application access policies for now, restrict it to a mail-enabled security group that holds only the mailboxes it needs: New-ApplicationAccessPolicy -AppId <app id> -PolicyScopeGroupId <group> -AccessRight RestrictAccess. A policy that only denies the app a group, or one that names every app instead of this one, does not take it off the list.",
+        "Check the result with Test-ApplicationAccessPolicy -Identity <mailbox> -AppId <app id> for a mailbox inside the group and one outside it."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Nobody who signs in notices. An app that reads or sends mail for mailboxes outside the ones it is given stops reaching them."
+      },
+      "learn": "https://learn.microsoft.com/exchange/permissions-exo/application-rbac",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "A Microsoft Graph application permission to mail, mailbox settings, calendars or contacts, granted in Entra, lets the app reach every mailbox in the organisation. An Exchange application access policy that restricts the app to a group is what limits such a grant. The check fails an app that holds one of those eleven permissions (Mail.Read, Mail.ReadBasic, Mail.ReadBasic.All, Mail.ReadWrite, Mail.Send, MailboxSettings.Read, MailboxSettings.ReadWrite, Calendars.Read, Calendars.ReadWrite, Contacts.Read and Contacts.ReadWrite) without a RestrictAccess policy for its own application id, as Maester's test does. A policy that only denies the app a group leaves it every other mailbox, and a policy that names every app instead of one is not counted. An app scoped by Exchange RBAC for Applications, which Microsoft recommends in place of these policies, fails too while it still holds the permission in Entra, since the two add together; its detail says so, and the fix there is to remove the permission in Entra rather than add a policy.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.3",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1058"
+        ]
+      },
+      "attack": [
+        "T1114.002"
+      ],
+      "code": [
+        "New-ApplicationAccessPolicy -AppId <app id> -PolicyScopeGroupId <group> -AccessRight RestrictAccess",
+        "Test-ApplicationAccessPolicy -Identity <mailbox> -AppId <app id>",
+        "RestrictAccess"
+      ]
     }
   ]
 }
