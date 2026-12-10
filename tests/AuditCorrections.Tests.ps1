@@ -77,7 +77,7 @@ Describe 'Enrollment restrictions (DEV-009, DEV-016)' {
         (& $status @((& $script:Default @{ windowsPersonalBlocked = $true }), (& $old $true))).status | Should -Be 'pass' -Because 'it says the same as the default'
     }
 
-    It 'takes a target whose reach is not known (<Kind>) for no answer, never for a closing or an opening' -ForEach @(@{ Kind = 'unknown' }, @{ Kind = 'configurationManagerCollection' }, @{ Kind = 'configurationManagerCollection+filter' }) {
+    It 'takes a target whose reach is not known (<Kind>) for no answer, never for a closing or an opening' -ForEach @(@{ Kind = 'unknown' }, @{ Kind = 'allDevices' }) {
         $row = { param([string] $Platform, [bool] $Blocked, [string[]] $To, [int] $Priority = 1) & $script:Single $Platform @{ Id = "r$Priority"; DisplayName = "Restriction $Priority"; Priority = $Priority; Targets = $To; "$($Platform)PersonalBlocked" = $Blocked; "$($Platform)PlatformBlocked" = $false } }
         $phones = @{ iosPersonalBlocked = $true; macOSPersonalBlocked = $true; androidPersonalBlocked = $true; androidForWorkPersonalBlocked = $true }
         $phonesOpen = $phones.Clone(); $phonesOpen.iosPersonalBlocked = $false
@@ -90,6 +90,56 @@ Describe 'Enrollment restrictions (DEV-009, DEV-016)' {
             & $status @($case.Shut, (& $row $case.On $true @($Kind))) | Should -Be 'pass' -Because "$($case.Id): it says the same as the rest"
             & $status @($case.Shut, (& $row $case.On $false @('group') 1), (& $row $case.On $false @($Kind) 2)) | Should -Be 'fail' -Because "$($case.Id): an opening that is known stands"
         }
+    }
+
+    It 'gives a restriction aimed only at Configuration Manager collections no credit, and counts the way in it opens' {
+        # Microsoft documents assigning a platform restriction to groups or all users (create-platform-restrictions,
+        # ms.date 2026-11-11), never to a collection; who is in one is not read. As DEV-010 and DEV-011 read a policy
+        # aimed at collections alone, it closes nothing, and as the endpoint checks read one that weakens, the devices
+        # of the collection may enrol under it.
+        $row = { param([string] $Platform, [bool] $Blocked, [string[]] $To, [int] $Priority = 1) & $script:Single $Platform @{ Id = "r$Priority"; DisplayName = "Restriction $Priority"; Priority = $Priority; Targets = $To; "$($Platform)PersonalBlocked" = $Blocked; "$($Platform)PlatformBlocked" = $false } }
+        $phones = @{ iosPersonalBlocked = $true; macOSPersonalBlocked = $true; androidPersonalBlocked = $true; androidForWorkPersonalBlocked = $true }
+        $phonesOpen = $phones.Clone(); $phonesOpen.iosPersonalBlocked = $false
+        $cm = @('configurationManagerCollection')
+        foreach ($case in @(@{ Id = 'DEV-009'; On = 'windows'; Open = (& $script:Default); Shut = (& $script:Default @{ windowsPersonalBlocked = $true }) }, @{ Id = 'DEV-016'; On = 'ios'; Open = (& $script:Default $phonesOpen); Shut = (& $script:Default $phones) })) {
+            $judge = { param([object[]] $Rows) & $script:Judge $case.Id 'devices' @{ '09-intune-enrollment-restrictions' = $Rows } }
+            (& $judge @($case.Open, (& $row $case.On $true $cm))).status | Should -Be 'fail' -Because "$($case.Id): a closing aimed at a collection alone closes nothing, and the default is open"
+            (& $judge @($case.Shut, (& $row $case.On $true @('configurationManagerCollection', 'groupExcluded')))).status | Should -Be 'pass' -Because $case.Id
+            $r = & $judge @($case.Shut, (& $row $case.On $false $cm))
+            $r.status | Should -Be 'fail' -Because "$($case.Id): the devices of the collection may enrol under it"
+            ($r.affected | ConvertTo-Json -Depth 4) | Should -Match 'Restriction 1'
+            (& $judge @($case.Shut, (& $row $case.On $false $cm 1), (& $row $case.On $true @('allUsers') 2))).status | Should -Be 'fail' -Because "$($case.Id): it comes before the one for everybody"
+            (& $judge @($case.Open, (& $row $case.On $true @('allUsers', 'configurationManagerCollection')))).status | Should -Be 'pass' -Because "$($case.Id): it reaches all users, whatever the collection adds"
+            $r = & $judge @($case.Shut, (& $row $case.On $false @('configurationManagerCollection+filter')))
+            $r.status | Should -Be 'notEvaluated' -Because "$($case.Id): the filter may leave personal devices out, as for a group"
+            $r.reason | Should -Not -Match '0\.4\.1'
+        }
+    }
+
+    It 'says what is not known of a restriction on a fresh run, and names an older collection only on a row from one' {
+        $loose = { param([hashtable] $With) $r = & $script:Single 'windows' @{ DisplayName = 'Loose'; windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }; foreach ($k in $With.Keys) { $r[$k] = $With[$k] }; $r }
+        $judge = { param([object] $Row) & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @((& $script:Default @{ windowsPersonalBlocked = $true }), $Row) } }
+        $r = & $judge (& $loose @{ Targets = @('unknown') })
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Not -Match '0\.4\.1' -Because 'the run read its targets; one is of a kind the collector does not know'
+        $r.reason | Should -Match 'Loose'
+        $r.reason | Should -Match 'kind'
+        # This collector leaves out Assignments and Targets together when Graph returned no assignments.
+        $unsaid = & $loose @{}; $unsaid.Remove('Assignments'); $unsaid.Remove('Targets')
+        $r = & $judge $unsaid
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Not -Match '0\.4\.1'
+        $r.reason | Should -Match 'Collect Intune again'
+        $r = & $judge (& $loose @{ Priority = $null })
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'priority'
+        $r.reason | Should -Not -Match '0\.4\.1'
+        # Before 0.4.1 a row counted its assignments and wrote no Targets.
+        $old = & $loose @{}; $old.Remove('Targets')
+        $r = & $judge $old
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'before 0\.4\.1'
+        $r.reason | Should -Match 'Collect Intune again'
     }
 
     It 'does the same for phones (DEV-016)' {

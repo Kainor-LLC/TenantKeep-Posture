@@ -1057,7 +1057,7 @@
         "DeviceManagementConfiguration.Read.All"
       ],
       "licence": "Microsoft Intune Plan 1",
-      "note": "Graph beta: the security baselines and endpoint security profiles made from templates (deviceManagement/intents), their templates, assignments and settings, for EP-008. Only the attack surface reduction settings are written."
+      "note": "Graph beta: the security baselines and endpoint security profiles made from templates (deviceManagement/intents), their templates, assignments and settings, for EP-008. Of the settings, only the attack surface reduction rules are written, and any other Defender setting whose value is a rule state word, so that a rule under an id TenantKeep does not know is seen."
     },
     {
       "collector": "Entra",

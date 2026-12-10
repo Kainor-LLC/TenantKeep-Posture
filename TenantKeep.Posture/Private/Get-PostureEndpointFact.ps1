@@ -625,8 +625,9 @@ function Get-PostureEndpointFact {
         # The collector also keeps any other setting of that prefix's Defender family whose value is a rule state word
         # (block, enable, auditMode, warn, disable, userDefined), so a rule under an id this does not know is seen. These
         # properties of windows10EndpointProtectionConfiguration (Graph beta metadata, read 2026-12-09) take such a word
-        # and are no ASR rule: controlled folder access, network protection, potentially unwanted apps, the scan type.
-        $intentNotRule = @('defenderGuardMyFoldersType', 'defenderNetworkProtectionType', 'defenderPotentiallyUnwantedAppAction', 'defenderScanType')
+        # and are no ASR rule: controlled folder access, network protection, potentially unwanted apps, the scan type, and
+        # the scheduled scan day (a weeklySchedule, whose values include userDefined; ms.date 2024-08-01, read 2026-12-08).
+        $intentNotRule = @('defenderGuardMyFoldersType', 'defenderNetworkProtectionType', 'defenderPotentiallyUnwantedAppAction', 'defenderScanType', 'defenderScheduledScanDay')
         $intentList = & $load '09-intune-intents'
         $intentSettings = & $load '09-intune-intent-settings'
         # Why the intents could not be read, or nothing; and the intents whose rules were not read.
@@ -814,8 +815,10 @@ function Get-PostureEndpointFact {
         # A rule judged at its weakest state, which would pass on its own, or one with only a value not read, gives
         # the check no answer: a fail on another rule stands, and a pass is none. When nothing else fails, the reason
         # names the rules and their policies, since a check with no answer lists no rows. A check named here has no
-        # answer whatever its facts, so it is named only when the facts would otherwise pass.
-        $asrWhy = [System.Collections.Generic.List[string]]::new(); $asrCause = $null
+        # answer whatever its facts, so it is named only when the facts would otherwise pass. What collecting Intune
+        # again settles ($asrAgain: the legacy profiles or the template intents not read) comes first in the reason,
+        # because the AI brief keeps only the start of a long reason under a cause.
+        $asrWhy = [System.Collections.Generic.List[string]]::new(); $asrAgain = [System.Collections.Generic.List[string]]::new(); $asrCause = $null
         if ($asrUncertain.get_Count() -gt 0 -and $facts.asrRulesNotConfigured -eq 0) {
             $facts.asrRulesNotConfigured = $null
             if (-not $asr.firm -and $null -ne $t.maxAsrRulesAudit) {
@@ -839,18 +842,19 @@ function Get-PostureEndpointFact {
         # The legacy profiles not read: a profile can add a state to a rule, never take one away, so a fail on a rule
         # off, warn on a Standard Protection rule or audit beyond the threshold stands; any other answer is none.
         # Beside a fail that stands, the counts are still not known: a profile not read could configure a rule.
-        if ($legacyUnread -and -not $asr.firm) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($legacyUnread) }
+        if ($legacyUnread -and -not $asr.firm) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrAgain.Add($legacyUnread) }
         elseif ($legacyUnread) { $facts.asrRulesUncertain = $null }
         if (($intentUnread -or $intentNotRead.Count -gt 0) -and $asr.firm) { $facts.asrRulesUncertain = $null }
         # The template intents not read, by the same rule.
         if (($intentUnread -or $intentNotRead.Count -gt 0) -and -not $asr.firm) {
             $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null
-            if ($intentUnread) { $asrWhy.Add($intentUnread) }
+            if ($intentUnread) { $asrAgain.Add($intentUnread) }
             if ($intentNotRead.Count -gt 0) {
                 $notReadNames = @($intentNotRead | Sort-Object -Unique)
-                $asrWhy.Add("The attack surface reduction rules that $(if ($notReadNames.Count -eq 1) { "the security baseline or endpoint security profile $($notReadNames[0]), made from a template, sets are" } else { "the security baselines or endpoint security profiles $($notReadNames -join ', '), made from templates, set are" }) not known: $(if ($notReadNames.Count -eq 1) { 'its' } else { 'their' }) settings are not in 09-intune-intent-settings.json, or they do not name the rules as TenantKeep knows them. Check $(if ($notReadNames.Count -eq 1) { 'its' } else { 'their' }) rules in the Intune admin center, then collect Intune again ($(Get-PostureResumeCommand -Collector Intune)).")
+                $asrAgain.Add("The attack surface reduction rules that $(if ($notReadNames.Count -eq 1) { "the security baseline or endpoint security profile $($notReadNames[0]), made from a template, sets are" } else { "the security baselines or endpoint security profiles $($notReadNames -join ', '), made from templates, set are" }) not known: $(if ($notReadNames.Count -eq 1) { 'its' } else { 'their' }) settings are not in 09-intune-intent-settings.json, or they do not name the rules as TenantKeep knows them. Check $(if ($notReadNames.Count -eq 1) { 'its' } else { 'their' }) rules in the Intune admin center, then collect Intune again ($(Get-PostureResumeCommand -Collector Intune)).")
             }
         }
+        $asrWhy.InsertRange(0, $asrAgain)
         if ($asrWhy.Count -gt 0) { $notEvaluated['EP-008'] = $asrWhy -join ' '; if ($asrCause) { $causes['EP-008'] = $asrCause } }
         $affected.asrRulesNotBlocking = $asr.affected
         $exclusions = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })

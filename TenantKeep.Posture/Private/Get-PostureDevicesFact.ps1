@@ -353,26 +353,44 @@ function Get-PostureDevicesFact {
         $keyOfPlatform = @{ windows = 'windows'; mac = 'macOS'; ios = 'ios'; android = 'android'; androidForWork = 'androidForWork' }
         $governing = {
             param([string] $Key)
-            $none = @{ closed = $null; by = @(); old = $false; tie = $false }
+            $none = @{ closed = $null; by = @(); old = $false; why = @(); unassigned = $false; tie = $false }
             if (-not $restrictTyped -or $default.Count -ne 1) { return $none }
             $steps = @(foreach ($r in $restrictions) {
                     if ([object]::ReferenceEquals($r, $default[0])) { continue }
-                    $assigned = [string](& $v $r 'Assignments')
-                    if ($assigned -eq '0') { continue }
+                    # Whom it reaches, as the endpoint and DEV-010/011 read a policy (Get-PostureIntuneReach): the
+                    # collector writes Assignments and Targets on a restriction as it does on a settings catalog policy.
+                    $reach = Get-PostureIntuneReach -Policy $r
+                    if ($reach -eq 'none') { continue }
                     # A restriction for one platform names it; runs before 0.4.1 wrote its switches for every platform.
                     $platform = [string](& $v $r 'PlatformType')
                     if ($platform -and $platform -ne 'allPlatforms' -and $keyOfPlatform[$platform] -ne $Key) { continue }
                     if (-not $platform -and -not (Test-PostureValuePresent $r "$($Key)PersonalBlocked")) { continue }
                     $targets = @(@(& $v $r 'Targets') | Where-Object { $_ } | ForEach-Object { [string]$_ }); $priority = [string](& $v $r 'Priority')
+                    # Whom it reaches, or in which order, is not known, and why. Before 0.4.1 a row counted its
+                    # assignments and wrote no Targets; this collector writes Targets whenever Graph returned the
+                    # assignments, and leaves Assignments out with it when it did not. Microsoft documents assigning a
+                    # platform restriction to groups or all users (create-platform-restrictions, ms.date 2026-11-11,
+                    # read 2026-12-08), so one aimed at all devices reaches whom it reaches unsaid.
+                    $why = @(
+                        if (-not (Test-PostureRowValue @($r) 'Assignments')) { 'does not say whom it is assigned to' }
+                        elseif (-not (Test-PostureValuePresent $r 'Targets')) { 'old' }
+                        elseif (-not (Test-PostureRowValue @($r) 'Targets')) { 'does not say whom it is assigned to' }
+                        elseif ($reach -eq 'unknown' -or @($targets | Where-Object { $_ -match '^unknown' }).Count -gt 0) { 'is assigned to a target of a kind the collector does not know' }
+                        if (@($targets | Where-Object { $_ -match '^allDevices' }).Count -gt 0) { 'is assigned to all devices, where Microsoft documents assigning a restriction to groups or all users' }
+                        if ($priority -notmatch '^\d+$') { 'does not say its priority' }
+                    )
                     @{
                         name = [string](& $v $r 'DisplayName'); state = (& $stateOf $r $Key); priority = $(if ($priority -match '^\d+$') { [int]$priority } else { 0 }); targets = $targets
-                        # Whom it reaches, or in which order, is not known. Who is in a Configuration Manager collection
-                        # is not read, so one that names a collection is neither a closing nor an opening.
-                        unknown = ($targets.Count -eq 0 -or @($targets | Where-Object { $_ -match '^(unknown|allDevices|configurationManagerCollection)' }).Count -gt 0 -or $priority -notmatch '^\d+$' -or -not $assigned)
+                        unknown = ($why.Count -gt 0); why = $why
+                        # Aimed at Configuration Manager collections alone: who is in one is not read, and Microsoft
+                        # documents no collection as a target. It gets no credit for a closing, as DEV-010 and DEV-011
+                        # give a policy aimed at collections alone none, and its opening counts, as the endpoint checks
+                        # count a weakening from one, because the devices of the collection may enrol under it (verify).
+                        cmOnly = ($reach -eq 'cmOnly')
                     }
                 })
             $open = [System.Collections.Generic.List[string]]::new(); $unsaid = $false; $ended = $false; $tie = $false
-            $walk = @($steps | Where-Object { -not $_.unknown } | Sort-Object { $_.priority })
+            $walk = @($steps | Where-Object { -not $_.unknown -and -not ($_.cmOnly -and $_.state -eq 'closed') } | Sort-Object { $_.priority })
             foreach ($s in $walk) {
                 # Two of one priority that disagree: which is met first is not known, so nothing from here on is.
                 if (@($walk | Where-Object { $_.priority -eq $s.priority } | ForEach-Object { $_.state } | Sort-Object -Unique).Count -gt 1) { $tie = $true; $unsaid = $true; break }
@@ -387,16 +405,25 @@ function Get-PostureDevicesFact {
             if (-not $ended -and -not $tie) { $last = & $stateOf $default[0] $Key; if ($last -eq 'open') { $name = [string](& $v $default[0] 'DisplayName'); $open.Add($(if ($name) { $name } else { 'Default restriction' })) } elseif ($last -eq 'unsaid') { $unsaid = $true } }
             $answer = $(if ($open.Count -gt 0) { $false } elseif ($unsaid) { $null } else { $true })
             # One whose reach is not known matters only where it says something else than the answer without it.
-            $differs = @($steps | Where-Object { $_.unknown -and ($_.state -eq 'unsaid' -or ($null -ne $answer -and ($_.state -eq 'closed') -ne $answer)) }).Count -gt 0
-            if ($differs) { return @{ closed = $null; by = @(); old = $true; tie = $false } }
-            @{ closed = $answer; by = $open.ToArray(); old = $false; tie = ($tie -and $null -eq $answer) }
+            $differs = @($steps | Where-Object { $_.unknown -and ($_.state -eq 'unsaid' -or ($null -ne $answer -and ($_.state -eq 'closed') -ne $answer)) })
+            if ($differs.Count -gt 0) {
+                $said = @($differs | ForEach-Object { $d = $_; $d.why | Where-Object { $_ -ne 'old' } | ForEach-Object { "$(if ($d.name) { $d.name } else { 'one with no name' }) $_" } })
+                return @{ closed = $null; by = @(); old = (@($differs | Where-Object { $_.why -contains 'old' }).Count -gt 0); why = $said; unassigned = (@($differs | Where-Object { $_.why -contains 'does not say whom it is assigned to' }).Count -gt 0); tie = $false }
+            }
+            @{ closed = $answer; by = $open.ToArray(); old = $false; why = @(); unassigned = $false; tie = ($tie -and $null -eq $answer) }
         }
         $windowsGoverned = & $governing 'windows'
         $affected.windowsPersonalOpen = @($windowsGoverned.by | ForEach-Object { [ordered]@{ name = $_; detail = 'personal Windows devices can enrol under this restriction' } })
-        # A run from before 0.4.1 does not say whom a restriction reaches.
-        $reachUnsaid = "A platform restriction in 09-intune-enrollment-restrictions.json says otherwise than the rest, and the run does not say whom it reaches or with what priority (runs before 0.4.1 did not read it). Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
+        # A restriction that says otherwise than the rest and whose reach or priority is not known: a row from a run
+        # before 0.4.1, which did not read whom it reaches, or what this run's row does not say.
+        $reachUnsaid = {
+            param($Governed)
+            $again = "Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
+            if ($Governed.old) { return "A platform restriction in 09-intune-enrollment-restrictions.json says otherwise than the rest, and the run does not say whom it reaches (runs before 0.4.1 did not read it). $again" }
+            "A platform restriction in 09-intune-enrollment-restrictions.json says otherwise than the rest, and whom it reaches is not known: $(@($Governed.why | Sort-Object -Unique) -join '; ').$(if ($Governed.unassigned) { " $again" })"
+        }
         $tied = 'Two platform restrictions in 09-intune-enrollment-restrictions.json have the same priority and disagree, so which one a device meets first is not known.'
-        if ($windowsGoverned.old) { $notEvaluated['DEV-009'] = $reachUnsaid } elseif ($windowsGoverned.tie) { $notEvaluated['DEV-009'] = $tied }
+        if ($windowsGoverned.old -or $windowsGoverned.why.Count -gt 0) { $notEvaluated['DEV-009'] = & $reachUnsaid $windowsGoverned } elseif ($windowsGoverned.tie) { $notEvaluated['DEV-009'] = $tied }
         $facts.windowsPersonalEnrollmentBlocked = $windowsGoverned.closed
         # Each platform's own answer, for the coverage chart, whatever the profile's BYOD stance: closed, open, or null.
         $facts.personalEnrollmentClosed = [ordered]@{ windows = $windowsGoverned.closed }
@@ -408,12 +435,12 @@ function Get-PostureDevicesFact {
         # (Graph beta lists androidRestriction and androidForWorkRestriction apart, read 2026-11-30).
         $byod = $(if ($OrgProfile.Contains('byod')) { [string]$OrgProfile['byod'] } else { 'mam' })
         $inScope = @($(if ($OrgProfile.Contains('platforms')) { $OrgProfile['platforms'] } else { @('iOS', 'android', 'macOS') }))
-        $open = @(); $unsaidPlatforms = 0; $reachOld = $false; $reachTied = $false
+        $open = @(); $unsaidPlatforms = 0; $reachOld = $null; $reachTied = $false
         if ($byod -ne 'mdm') {
             foreach ($pair in @(@('iOS', @('ios')), @('android', @('android', 'androidForWork')), @('macOS', @('macOS')))) {
                 if ($pair[0] -notin $inScope) { continue }
                 $ways = @(foreach ($key in $pair[1]) { & $governing $key })
-                if (@($ways | Where-Object { $_.old }).Count -gt 0) { $reachOld = $true }
+                if ($null -eq $reachOld) { $reachOld = $ways | Where-Object { $_.old -or $_.why.Count -gt 0 } | Select-Object -First 1 }
                 if (@($ways | Where-Object { $_.tie }).Count -gt 0) { $reachTied = $true }
                 $answers = @(foreach ($w in $ways) { $answer = $w.closed; if ($null -eq $answer) { 'unsaid' } else { [string]$answer } })
                 if ($answers -contains 'False') {
@@ -425,7 +452,7 @@ function Get-PostureDevicesFact {
         }
         $facts.personalPlatformsOpen = $(if ($open.Count -gt 0 -or $unsaidPlatforms -eq 0) { $open.Count } else { $null })
         $affected.personalPlatformsOpen = $open
-        if ($null -eq $facts.personalPlatformsOpen -and ($reachOld -or $reachTied)) { $notEvaluated['DEV-016'] = $(if ($reachOld) { $reachUnsaid } else { $tied }) }
+        if ($null -eq $facts.personalPlatformsOpen -and ($reachOld -or $reachTied)) { $notEvaluated['DEV-016'] = $(if ($reachOld) { & $reachUnsaid $reachOld } else { $tied }) }
         if ($default.Count -ne 1 -or -not $restrictTyped) {
             foreach ($id in 'DEV-009', 'DEV-016') { if ($id -ne 'DEV-016' -or $null -eq $facts.personalPlatformsOpen) { $notEvaluated[$id] = "09-intune-enrollment-restrictions.json does not hold one default platform restriction, which every tenant has, so what a personal device may do is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
         }

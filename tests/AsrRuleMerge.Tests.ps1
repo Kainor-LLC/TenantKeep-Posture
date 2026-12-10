@@ -523,6 +523,7 @@ Describe 'A template intent whose rules are not read (EP-008)' {
         $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -NotRead))
         $r.status | Should -Be 'notEvaluated' -Because "the baseline could set a rule off ($($r.reason))"
         $r.reason | Should -Match 'MDE baseline 2020'
+        $r.cause | Should -BeNullOrEmpty -Because 'collecting again settles it, which is no question for the person'
     }
 
     It 'has no answer when a Defender for Endpoint baseline carries no rule TenantKeep knows, as when Microsoft names them otherwise' {
@@ -553,6 +554,25 @@ Describe 'A template intent whose rules are not read (EP-008)' {
         $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Leave '09-intune-intents', '09-intune-intent-settings'
         $r.status | Should -Be 'notEvaluated' -Because $r.reason
         $r.reason | Should -Match '09-intune-intents'
+        $r.cause | Should -BeNullOrEmpty -Because 'collecting again settles it, which is no question for the person'
+    }
+
+    It 'says first what collecting again settles, before what the person is asked' {
+        # The AI brief keeps the start of a reason under a cause and cuts the rest, so the collect-again sentences lead.
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Legacy @(, (& $script:Legacy 'ep-1' 'Exploit Guard' @{ defenderScriptObfuscatedMacroCodeType = 'disable' } 'unknown')) -Leave '09-intune-intents', '09-intune-intent-settings'
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.cause | Should -Be 'unknownReach'
+        $intents = $r.reason.IndexOf('09-intune-intents.json was not collected'); $reach = $r.reason.IndexOf('Exploit Guard')
+        $intents | Should -BeGreaterOrEqual 0 -Because $r.reason
+        $reach | Should -BeGreaterOrEqual 0 -Because $r.reason
+        $intents | Should -BeLessThan $reach -Because $r.reason
+        # Two policies that disagree on a rule (asrSettings), beside the legacy profiles not collected.
+        $r = & $script:Judge @((& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules), (& $script:AsrPolicy 'asr-2' 'ASR pilot' @($script:Rule) @{ $script:Rule = 'audit' })) @{ maxAsrRulesAudit = 1 } -Leave '09-intune-config-profile-settings'
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.cause | Should -Be 'asrSettings'
+        $legacy = $r.reason.IndexOf('09-intune-config-profile-settings.json was not collected'); $differ = $r.reason.IndexOf('is set differently by the assigned policies')
+        $differ | Should -BeGreaterOrEqual 0 -Because $r.reason
+        $legacy | Should -Be 0 -Because $r.reason
     }
 
     It 'has no answer when the intents were collected and their settings were not, beside a baseline' {
@@ -593,7 +613,10 @@ Describe 'The Intune collector reads the template intents (EP-008)' {
                         @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's1'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcessType'; valueJson = '"block"'; value = 'block' },
                         @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's2'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderScanType'; valueJson = '"quick"'; value = 'quick' },
                         @{ '@odata.type' = '#microsoft.graph.deviceManagementSettingInstance'; id = 's3'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderPreventCredentialStealingType'; valueJson = '"auditMode"' },
-                        @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's4'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderBlockSomethingNewType'; valueJson = '"block"'; value = 'block' }
+                        @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's4'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderBlockSomethingNewType'; valueJson = '"block"'; value = 'block' },
+                        # A rule the collector knows, its id in another case and its value no rule state word, so that only
+                        # the case-insensitive match of the rule's id keeps it.
+                        @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's5'; definitionId = 'DEVICECONFIGURATION--Windows10EndpointProtectionConfiguration_DefenderUntrustedUSBProcessType'; valueJson = '"notConfigured"'; value = 'notConfigured' }
                     )
                     return @{ value = $settings }
                 }
@@ -617,7 +640,7 @@ Describe 'The Intune collector reads the template intents (EP-008)' {
         $mde.TemplateDisplayName | Should -Be 'Microsoft Defender for Endpoint baseline'
         $mde.Assignments | Should -Be 1
         @($mde.Targets) | Should -Be @('group')
-        $mde.SettingCount | Should -Be 4
+        $mde.SettingCount | Should -Be 5
         $draft = @($rows | Where-Object { $_.Id -eq 'in-2' })[0]
         $draft.Assignments | Should -Be 0
         $draft.Contains('SettingCount') | Should -BeFalse -Because 'the settings of an intent assigned to nobody are not read'
@@ -628,7 +651,8 @@ Describe 'The Intune collector reads the template intents (EP-008)' {
 
     It 'keeps only the attack surface reduction settings, and a Defender setting whose value is a rule state, with their values, from value or valueJson' {
         $rows = & $script:ReadIntent '09-intune-intent-settings'
-        @($rows.DefinitionId | Sort-Object) | Should -Be @('deviceConfiguration--windows10EndpointProtectionConfiguration_defenderBlockSomethingNewType', 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcessType', 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderPreventCredentialStealingType')
+        @($rows.DefinitionId | Sort-Object) | Should -Be @('deviceConfiguration--windows10EndpointProtectionConfiguration_defenderBlockSomethingNewType', 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcessType', 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderPreventCredentialStealingType', 'DEVICECONFIGURATION--Windows10EndpointProtectionConfiguration_DefenderUntrustedUSBProcessType')
+        @($rows | Where-Object { $_.DefinitionId -like '*UntrustedUSBProcessType' })[0].Value | Should -Be 'notConfigured' -Because 'a rule is matched whatever the case of its id'
         @($rows | Where-Object { $_.DefinitionId -like '*LaunchChildProcessType' })[0].Value | Should -Be 'block'
         @($rows | Where-Object { $_.DefinitionId -like '*CredentialStealingType' })[0].Value | Should -Be 'auditMode'
         @($rows)[0].IntentId | Should -Be 'in-1'
@@ -759,8 +783,10 @@ Describe 'Round 2 of step M123 (EP-008)' {
         $r.reason | Should -Match 'MDE baseline 2020'
     }
 
-    It 'passes beside network protection, controlled folder access and the scan type, which take those words and are no rule' {
-        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -Extra @{ defenderNetworkProtectionType = 'enable'; defenderGuardMyFoldersType = 'auditMode'; defenderScanType = 'userDefined'; defenderPotentiallyUnwantedAppAction = 'enable' }))
+    It 'passes beside network protection, controlled folder access, the scan type and the scheduled scan day, which take those words and are no rule' {
+        # defenderScheduledScanDay is a weeklySchedule, whose values include userDefined (Graph beta,
+        # windows10EndpointProtectionConfiguration, ms.date 2024-08-01, read 2026-12-08).
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -Extra @{ defenderNetworkProtectionType = 'enable'; defenderGuardMyFoldersType = 'auditMode'; defenderScanType = 'userDefined'; defenderPotentiallyUnwantedAppAction = 'enable'; defenderScheduledScanDay = 'userDefined' }))
         $r.status | Should -Be 'pass' -Because $r.reason
     }
 
