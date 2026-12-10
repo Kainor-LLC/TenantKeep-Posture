@@ -870,13 +870,13 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
         }
     }
 
-    It 'has no answer, with the reason, for a tenant that has none of the resource' {
+    It 'does not apply, with the reason, to a tenant that has none of the resource' {
         $none = & $script:Azure @{ 'az-18-firewall-policies' = @(); 'az-19-waf-policies' = @() }
         $none['AZ-031'].reason | Should -Be 'No Azure Firewall policy (Standard or Premium) in the subscriptions.'
         $none['AZ-032'].reason | Should -Match 'No Azure Firewall Premium policy'
         foreach ($id in 'AZ-033', 'AZ-034') { $none[$id].reason | Should -Be 'No Application Gateway WAF policy in use in the subscriptions. A policy on an Application Gateway for Containers is not judged.' -Because $id }
         foreach ($id in 'AZ-035', 'AZ-036') { $none[$id].reason | Should -Be 'No Front Door WAF policy in use in the subscriptions.' -Because $id }
-        foreach ($id in 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') { $none[$id].status | Should -Be 'notEvaluated' -Because "${id}: nothing to protect is not a pass" }
+        foreach ($id in 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') { $none[$id].status | Should -Be 'notApplicable' -Because "${id}: nothing to protect is not a pass, and a list read whole with none in it is no missing data" }
     }
 
     It 'says the files were not collected when an older Azure collection has none of them' {
@@ -891,7 +891,7 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
             'az-19-waf-policies'      = @(@{ Kind = 'FrontDoor'; Name = 'fd-standard'; SubscriptionId = 'sub-1'; Sku = 'Standard_AzureFrontDoor'; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $true; BotRuleSet = $false; HttpDdosRuleSet = $true; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1 })
         }
         $r['AZ-031'].status | Should -Be 'pass' -Because 'intrusion detection is a Premium feature and is not held against a Standard policy'
-        $r['AZ-032'].status | Should -Be 'notEvaluated'
+        $r['AZ-032'].status | Should -Be 'notApplicable' -Because 'TLS inspection is a Premium feature and there is no Premium policy'
         $r['AZ-035'].status | Should -Be 'fail' -Because 'Standard cannot run the default rules, whatever the policy lists'
         $r['AZ-036'].status | Should -Be 'fail' -Because 'the bot rule set and the challenges come with Front Door Premium only'
     }
@@ -920,11 +920,11 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
         foreach ($id in $script:SentinelIds) { $r[$id].status | Should -Be 'pass' -Because "$id $($r[$id].reason)" }
     }
 
-    It 'has no answer where there is no Sentinel workspace, and says the file is missing for an older collection' {
+    It 'has no answer where no Sentinel workspace is listed and whether Sentinel is on was not read, and says the file is missing for an older collection' {
         $none = & $script:Azure @{ 'az-22-sentinel-settings' = @() }
         foreach ($id in $script:SentinelIds) {
-            $none[$id].status | Should -Be 'notEvaluated' -Because "${id}: no workspace is not a pass"
-            $none[$id].reason | Should -Match '^No Microsoft Sentinel workspace in the subscriptions'
+            $none[$id].status | Should -Be 'notEvaluated' -Because "${id}: no workspace listed is not a pass, and without az-15-sentinel it is not known that there is none"
+            $none[$id].reason | Should -Match '^No Microsoft Sentinel workspace is listed in the subscriptions, but whether Sentinel is on'
         }
         $old = & $script:Azure @{}
         foreach ($id in $script:SentinelIds) { $old[$id].reason | Should -Match 'az-22-sentinel-settings\.json was not collected' -Because $id }

@@ -531,7 +531,7 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $by['AZ-002'].status | Should -Be 'fail' -Because 'Sandbox sits outside the landing zones group'
             $by['AZ-003'].status | Should -Be 'fail'
             @($by['AZ-003'].affected | ForEach-Object { $_.name }) | Should -Be @('Prod (sub-1): StorageAccounts', 'Sandbox (sub-2): Arm')
-            $by['AZ-004'].status | Should -Be 'notEvaluated'
+            $by['AZ-004'].status | Should -Be 'fail' -Because 'Defender CSPM is on neither subscription, and both were read'
             $by['AZ-005'].status | Should -Be 'fail'
             $by['AZ-006'].status | Should -Be 'fail'
             $by['AZ-007'].status | Should -Be 'fail' -Because 'the Recovery Services vault has no lock'
@@ -545,7 +545,8 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $by['AZ-018'].status | Should -Be 'pass'
             $by['AZ-019'].affectedCount | Should -Be 1
             $by['AZ-020'].affectedCount | Should -Be 1
-            $by['AZ-021'].status | Should -Be 'notEvaluated'
+            $by['AZ-021'].status | Should -Be 'notApplicable' -Because 'Resource Graph, read whole, lists no SQL server'
+            $by['AZ-021'].reason | Should -Be 'No Azure SQL servers in the subscriptions.'
             $by['AZ-022'].status | Should -Be 'pass' -Because ('the sample has an all-apps MFA policy: ' + $by['AZ-022'].reason)
             $by['ID-014'].status | Should -Be 'pass' -Because 'sign-in and audit logs go to a workspace'
             $by['OP-007'].status | Should -Be 'pass'

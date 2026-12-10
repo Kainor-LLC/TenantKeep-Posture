@@ -305,6 +305,16 @@ Every change, entry by entry.
   when the tenant did not hold that), and PV-001 and other checks had no answer. A move to a suite in the
   licence advice neither keeps nor replaces it. Its service plans are as the live tenant returned them (verify). The
   rest of the licensing data was checked against Microsoft's list of 2026-12-10 and nothing else changed.
+- The Azure checks whose resource the subscriptions, read whole, show is not there are not applicable, where they had
+  no answer and landed in Rows not judged: no SQL server (AZ-021), backup vault (AZ-026), Entra Domain Services
+  (AZ-028), Standard or Premium firewall policy (AZ-031), Premium one (AZ-032), Application Gateway or Front Door WAF
+  policy in use (AZ-033 to AZ-036), firewall, WAF, Front Door profile or protected address (AZ-037) or public IP
+  address in use (AZ-038). So are the Sentinel configuration checks (AZ-027, AZ-039 to AZ-050, AZ-058, AZ-059) where no
+  workspace is listed and Sentinel is on for none of the Log Analytics workspaces; OP-001 and AZ-057 still ask whether
+  a SIEM receives the logs. A list that was not collected or was read in part, a policy that does not say its tier,
+  kind or what it is attached to, a Sentinel onboarding state not read, or a profile that names Microsoft Sentinel
+  still leaves no answer. AZ-004 fails where Defender CSPM is on no subscription and every one was read, as AZ-051
+  does, instead of having no answer.
 
 ### Collectors, demo and upkeep
 

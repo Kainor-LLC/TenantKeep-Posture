@@ -42,11 +42,11 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 | Checks shipped | 582 |
 | Fails on a violation fixture | 274 |
 | Passes on the compliant base of a fixture | 274 |
-| No answer when a file it needs is missing: every file | 486 |
+| No answer when a file it needs is missing: every file | 487 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
 | No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 440 |
-| Read in part: no answer | 471 |
+| Read in part: no answer | 472 |
 | Read in part: findings stand, never passes | 23 |
 
 ## Every check
@@ -614,7 +614,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | AZ-001 | Management group hierarchy, no subscription at the tenant root | no | no | yes | yes | no answer |
 | AZ-002 | Microsoft cloud security benchmark assigned on every subscription | no | no | yes | yes | no answer |
 | AZ-003 | Defender for Cloud plans on where the resource types exist | no | no | yes | yes | never passes |
-| AZ-004 | Defender CSPM enabled | no | no | no | yes | no |
+| AZ-004 | Defender CSPM enabled | no | no | yes | yes | no answer |
 | AZ-005 | Security contact with alert notifications on every subscription | no | no | yes | yes | never passes |
 | AZ-006 | Activity log exported from every subscription | no | no | yes | yes | never passes |
 | AZ-007 | Delete locks on Key Vaults and Recovery Services vaults | no | no | yes | no | no answer |
@@ -725,11 +725,11 @@ No fixture breaks an item these checks are named by, so no test shows them faili
 
 ID-004, ID-005, ID-007, ID-010, ID-011, ID-013, ID-015, ID-016, ID-023, ID-024, ID-031, ID-032, ID-033, ID-035, ID-036, ID-037, ID-039, ID-044, ID-045, ID-046, ID-048, ID-049, ID-050, ID-051, ID-052, ID-053, ID-054, ID-055, ID-056, ID-059, ID-071, ID-073, ID-080, ID-084, ID-086, ID-087, AU-006, AU-007, AU-008, AU-009, AU-012, AU-013, AU-014, CA-006, CA-007, CA-008, CA-009, CA-011, CA-012, CA-013, CA-014, CA-015, CA-019, CA-020, CA-021, CA-023, CA-024, CA-025, CA-026, CA-027, CA-029, CA-030, CA-034, CA-038, DEV-001, DEV-002, DEV-003, DEV-004, DEV-005, DEV-006, DEV-007, DEV-009, DEV-010, DEV-011, DEV-012, DEV-014, DEV-015, DEV-016, DEV-017, DEV-018, DEV-019, DEV-020, DEV-021, DEV-022, DEV-023, DEV-024, DEV-026, DEV-027, DEV-049, EP-001, EP-004, EP-006, EP-007, EP-009, EP-010, EP-011, EP-012, EP-013, EP-019, EP-020, EP-021, EP-022, EP-023, EP-024, EP-025, EP-026, EP-027, EP-028, EP-029, EP-030, EP-031, EP-055, EP-057, EM-002, EM-003, EM-008, EM-011, EM-015, EM-016, EM-018, EM-022, EM-024, EM-025, EM-026, EM-028, EM-034, EM-035, EM-036, EM-038, EM-039, PV-006, PV-007, PV-008, PV-024, CL-005, CL-006, CL-007, CL-008, CL-009, CL-012, CL-015, CL-017, CL-018, CL-019, CL-025, CL-026, CP-001, CP-002, CP-003, CP-004, CP-005, CP-007, CP-008, CP-009, CP-010, CP-011, CP-012, CP-013, CP-014, CP-015, CP-016, CP-017, CP-018, GV-001, GV-002, GV-003, GV-004, GV-005, GV-006, GV-007, GV-008, GV-009, GV-010, GV-011, GV-012, GV-014, GV-020, GV-021, OP-001, OP-002, OP-003, OP-004, OP-005, OP-006, OP-007, OP-008, OP-009, OP-010, OP-011, UX-001, UX-002, UX-003, UX-004, UX-005, UX-006, UX-007, UX-008, UX-009, UX-010, UX-011, UX-012, UX-013, UX-014, UX-015, UX-016, UX-017, UX-018, UX-019, UX-020, UX-022, UX-024, NET-001, NET-003, NET-004, NET-005, NET-010, NET-011, NET-012, NET-016, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-029, NET-030, AZ-001, AZ-002, AZ-003, AZ-004, AZ-005, AZ-006, AZ-007, AZ-008, AZ-009, AZ-010, AZ-011, AZ-012, AZ-013, AZ-014, AZ-015, AZ-016, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-023, AZ-024, AZ-025, AZ-026, AZ-028, AZ-029, AZ-030, AZ-031, AZ-032, AZ-033, AZ-034, AZ-035, AZ-036, AZ-037, AZ-038, AZ-039, AZ-040, AZ-041, AZ-042, AZ-043, AZ-044, AZ-045, AZ-046, AZ-047, AZ-048, AZ-049, AZ-050, AZ-051, AZ-052, AZ-053, AZ-055, AZ-056, HY-001, HY-002, HY-004, HY-010, HY-011, HY-012, HY-013, HY-014, HY-015, HY-016, HY-017, HY-018, HY-019, HY-020, HY-021, HY-022, HY-023, HY-024, HY-026, HY-028, HY-029, HY-030, HY-031, HY-032, HY-033, HY-034, HY-036, HY-042
 
-### Not shown losing its answer when a file it needs is gone (76)
+### Not shown losing its answer when a file it needs is gone (75)
 
 Not judged in the tenant EvidenceDegradation.Tests.ps1 uses (not applicable there, covered by another product, or a file it needs is not in it), or every file it can judge on has another beside it, so taking one file away shows nothing for these, and PartialReadFixture.Tests.ps1 has no fixture for them.
 
-ID-005, ID-014, ID-060, ID-087, ID-088, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-004, AZ-021, AZ-028, AZ-047, AZ-055, HY-028
+ID-005, ID-014, ID-060, ID-087, ID-088, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-021, AZ-028, AZ-047, AZ-055, HY-028
 
 ### Shown for some of its files only (8)
 
@@ -743,8 +743,8 @@ PropertyContract.Tests.ps1 does not find these depending on a property of a file
 
 ID-010, ID-019, ID-022, ID-028, ID-029, ID-032, ID-038, ID-039, ID-051, ID-052, ID-064, ID-073, AU-007, CA-026, CA-027, DEV-001, DEV-004, DEV-007, DEV-008, DEV-010, DEV-014, DEV-018, DEV-019, DEV-021, DEV-022, DEV-023, DEV-024, DEV-025, DEV-032, DEV-036, EP-001, EP-008, EP-009, EP-010, EP-011, EP-012, EP-013, EP-017, EP-026, EP-030, EP-032, EP-049, EP-056, EP-057, EM-010, EM-011, EM-013, EM-015, EM-021, EM-024, EM-033, EM-038, EM-041, PV-003, PV-005, PV-007, PV-008, PV-009, PV-015, CL-006, CL-007, CL-015, CL-018, CP-002, CP-003, CP-008, CP-009, CP-010, CP-013, CP-014, CP-015, CP-016, CP-017, GV-005, GV-007, GV-008, GV-011, OP-001, OP-002, OP-003, OP-004, OP-006, OP-007, OP-008, UX-001, UX-002, UX-004, UX-005, UX-007, UX-010, UX-014, UX-015, UX-019, UX-023, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-007, AZ-013, AZ-015, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-024, AZ-025, AZ-030, AZ-042, AZ-057, HY-010, HY-019, HY-021, HY-034, HY-035
 
-### Not shown on a file read in part (76)
+### Not shown on a file read in part (75)
 
 Not judged in the tenant EvidenceDegradation.Tests.ps1 uses, or every file it can judge on has another beside it, so marking one file read in part shows nothing for these, and PartialReadFixture.Tests.ps1 has no fixture for them.
 
-ID-005, ID-014, ID-060, ID-087, ID-088, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-004, AZ-021, AZ-028, AZ-047, AZ-055, HY-028
+ID-005, ID-014, ID-060, ID-087, ID-088, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-021, AZ-028, AZ-047, AZ-055, HY-028
