@@ -668,6 +668,14 @@ function ConvertTo-PostureReportModel {
     # Steps that were not attempted because a step they read from failed (Invoke-PostureStep -DependsOn), each with
     # what was missing. The failure of that step is in the list above; these are read when it is.
     $runHealth.notAttemptedAfterFailure = @($journal.steps.get_Values() | Where-Object { $_.state -eq 'skipped' -and [string]$_.cause -eq 'dependency' } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object { [ordered]@{ collector = [string]$_.collector; step = [string]$_.step; reason = [string]$_.message } })
+    # Steps a later attempt could not reach with its sign-in (the Teams app reads without -TeamsAppSignIn), whose read
+    # made earlier in the run is kept: when each was read and when it was tried again (ISO 8601 in UTC; the renderers
+    # write them as the rest of Run Health does), and the step's own message, which says how a run reads it. Not
+    # failures: the evidence the run holds is whole.
+    $atIso = { param($t) $d = $(try { ConvertTo-PostureUtcDateTime $t } catch { $null }); Format-PostureUtcTime $d }
+    $runHealth.keptEarlier = @($journal.steps.get_Values() | Where-Object { $_.Contains('unreached') -and $_.unreached } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object {
+            [ordered]@{ collector = [string]$_.collector; step = [string]$_.step; readUtc = (& $atIso $_.unreached.readUtc); triedUtc = (& $atIso $_.unreached.timeUtc); message = (Resolve-PostureResumeCommand -Text ([string]$_.unreached.message) -Folder $Evidence -Stored) }
+        })
     $expected = @(@($(if ($plan) { Get-PostureValue $plan 'planned' })) + @($journal.collectors.get_Keys()) | Where-Object { $_ } | Select-Object -Unique)
     # A collector the journal last says failed ran to its end with part of it unread: no process stopped, and its
     # failed reads are in the failures above, each with whether collecting again can fix it. Only the Conditional

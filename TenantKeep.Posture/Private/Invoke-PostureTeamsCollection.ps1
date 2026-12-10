@@ -55,7 +55,10 @@ function Invoke-PostureTeamsCollection {
         try { & $teams $Cmdlet }
         catch {
             if ([string]$_.Exception.Message -notmatch 'substrate\.office\.com') { throw }
-            if (-not $script:PostureTeamsAppSignIn) { throw "Not readable with this sign-in: the Teams module reads $Cmdlet with a Microsoft 365 token (substrate.office.com) that a session opened with access tokens does not carry. Start-PostureRun -TeamsAppSignIn reads it: Teams then asks for a sign-in of its own." }
+            # Marked as this sign-in's reach, nothing about the tenant: a read made earlier in the run with the Teams
+            # sign-in then stands (Invoke-PostureStep). A refusal of that sign-in, below, is not marked: a Conditional
+            # Access policy may have changed since.
+            if (-not $script:PostureTeamsAppSignIn) { throw (ConvertTo-PostureSignInModeError -Message "Not readable with this sign-in: the Teams module reads $Cmdlet with a Microsoft 365 token (substrate.office.com) that a session opened with access tokens does not carry. Start-PostureRun -TeamsAppSignIn reads it: Teams then asks for a sign-in of its own.") }
             if ($script:PostureTeamsOwnSession) { throw }
             if ($script:PostureProgress) { $script:PostureProgress.label = 'waiting for the Teams sign-in'; Write-PostureProgress -Force }
             Connect-PostureTeamsOwnSession   # throws in words that say what happened and whether a second attempt can help

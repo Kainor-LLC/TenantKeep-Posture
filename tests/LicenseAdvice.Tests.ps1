@@ -430,9 +430,16 @@ Describe 'Get-PostureLicenseAdvice' {
                     page   = (Get-PostureLicensePageData -Owned $owned -Seats 50 -Goal $Goals -OwnedSku $Sku)
                 }
             }
-            @{ alone = (& $run @('SPB')); with = (& $run @('SPB', 'Defender_for_Business_servers')) }
+            # M152 R2-1: the same tenant with a price file that prices everything but the servers add-on. Its price
+            # enters no sum, so a missing one must not stop the comparison by price.
+            $noServers = @{}; foreach ($k in $price.get_Keys()) { if ($k -ne 'Defender_for_Business_servers') { $noServers[$k] = $price[$k] } }
+            $owned = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'SPB' }, @{ SkuPartNumber = 'Defender_for_Business_servers' }))
+            $unpriced = @{}
+            $null = Get-PostureLicenseAdvice -Owned $owned -Goal $Goals -Seats 50 -OwnedSku 'SPB', 'Defender_for_Business_servers' -Price $noServers -Record $unpriced
+            @{ alone = (& $run @('SPB')); with = (& $run @('SPB', 'Defender_for_Business_servers')); unpriced = $unpriced }
         }
         $out.with.record['mode'] | Should -Be 'priced' -Because 'every licence in the comparison has a price'
+        $out.unpriced['mode'] | Should -Be 'priced' -Because "the servers add-on brings no feature compared, so its missing price is not one the comparison needs ($($out.unpriced['why']))"
         $moves = @(@($out.with.plain.recommended) + @($out.with.plain.alternatives) | Where-Object { $_ -and $_['kind'] -eq 'suite' })
         $moves.Count | Should -BeGreaterThan 0 -Because 'the case must hold a move to a suite for the test to mean anything'
         foreach ($m in $moves) { @($m['replaces'] | ForEach-Object { $_['name'] }) | Should -Not -Contain 'Microsoft Defender for Business servers' -Because "$($m['title']) does not onboard servers" }

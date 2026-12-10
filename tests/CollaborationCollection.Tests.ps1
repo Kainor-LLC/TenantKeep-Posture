@@ -208,6 +208,59 @@ Describe 'Invoke-PostureCollection -Collector SharePoint, Teams' {
             Should -Invoke -ModuleName TenantKeep.Posture Connect-PostureTeamsOwnSession -Times 1 -Exactly -Scope It
         }
 
+        It 'keeps both reads when the same run is collected again without the Teams sign-in, and CL-014 still has its answer' {
+            # Seen live: Resume-PostureRun -Collector Teams -TeamsAppSignIn read both, then a later resume without the
+            # switch failed them with "Not readable with this sign-in", and CL-014 and CL-029 lost their answers.
+            InModuleScope TenantKeep.Posture {
+                $script:PostureTeamsAppSignIn = $true; $script:PostureTeamsOwnSession = $false
+                Mock Connect-PostureTeamsOwnSession { $script:PostureTeamsOwnSession = $true }
+                Mock Invoke-PostureTeamsCommand -ParameterFilter { $Name -in 'Get-M365UnifiedTenantSettings', 'Get-AllM365TeamsApps' } {
+                    if (-not $script:PostureTeamsOwnSession) { throw "The given key 'https://substrate.office.com' was not present in the dictionary." }
+                    . $env:TKP_COLLAB_FIXTURE; @(Get-CollaborationFixtureObject -Name $Name)
+                }
+            }
+            $folder = Join-Path $script:Root 'teams-kept-earlier'
+            $null = Invoke-PostureCollection -Collector Teams -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue 6>$null
+            InModuleScope TenantKeep.Posture { $script:PostureTeamsAppSignIn = $false; $script:PostureTeamsOwnSession = $false }
+            $r = Invoke-PostureCollection -Collector Teams -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue 6>$null
+            @($r.Errors | Where-Object { $_ -match '^Teams (org-wide app settings|app availability) :: ' }) | Should -BeNullOrEmpty
+            InModuleScope TenantKeep.Posture -Parameters @{ F = $folder } {
+                param($F)
+                $state = Get-PostureJournalState -Folder $F
+                foreach ($label in 'Teams org-wide app settings', 'Teams app availability') {
+                    $state.steps["Teams|$label"].state | Should -Be 'done'
+                    $state.steps["Teams|$label"].unreached | Should -Not -BeNullOrEmpty
+                }
+                @(Get-PostureStaleEvidence -Folder $F) | Should -BeNullOrEmpty
+                Clear-PostureEvidenceCache -Confirm:$false
+            }
+            $profilePath = Join-Path $script:Root 'profile-kept-earlier.json'
+            '{ "version": 1, "externalCollaboration": "governed", "licenses": ["BusinessPremium", "P1"] }' | Set-Content -LiteralPath $profilePath
+            $cl014 = @((Invoke-PostureChecks -Evidence $folder -Domain collaboration -ProfilePath $profilePath -PassThru).results | Where-Object id -eq 'CL-014')[0]
+            $cl014.status | Should -Be 'fail' -Because 'the app settings read with the Teams sign-in are still read'
+            $cl014.affected[0].name | Should -Be 'Org-wide app settings'
+        }
+
+        It 'lets a refusal of the Teams sign-in itself supersede an earlier read: a Conditional Access policy may have changed' {
+            InModuleScope TenantKeep.Posture {
+                $script:PostureTeamsAppSignIn = $true; $script:PostureTeamsOwnSession = $false
+                Mock Connect-PostureTeamsOwnSession { $script:PostureTeamsOwnSession = $true }
+                Mock Invoke-PostureTeamsCommand -ParameterFilter { $Name -in 'Get-M365UnifiedTenantSettings', 'Get-AllM365TeamsApps' } {
+                    if (-not $script:PostureTeamsOwnSession) { throw "The given key 'https://substrate.office.com' was not present in the dictionary." }
+                    . $env:TKP_COLLAB_FIXTURE; @(Get-CollaborationFixtureObject -Name $Name)
+                }
+            }
+            $folder = Join-Path $script:Root 'teams-refused-later'
+            $null = Invoke-PostureCollection -Collector Teams -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue 6>$null
+            InModuleScope TenantKeep.Posture {
+                $script:PostureTeamsOwnSession = $false
+                Mock Connect-PostureTeamsOwnSession { throw "Not readable with this sign-in: Conditional Access in this tenant refused the Teams module's own sign-in, which outside Windows can only be made with a device code. That is the tenant's policy working, and nothing in the run changes it." }
+            }
+            $r = Invoke-PostureCollection -Collector Teams -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue 6>$null
+            @($r.Errors | Where-Object { $_ -match '^Teams (org-wide app settings|app availability) :: Not readable with this sign-in: Conditional Access' }).Count | Should -Be 2
+            InModuleScope TenantKeep.Posture -Parameters @{ F = $folder } { param($F) @(Get-PostureStaleEvidence -Folder $F) | Sort-Object | Should -Be @('teams-app-availability', 'teams-app-settings') }
+        }
+
         It 'passes on what the sign-in said: not completed, which a second attempt can fix' {
             InModuleScope TenantKeep.Posture {
                 $script:PostureTeamsAppSignIn = $true; $script:PostureTeamsOwnSession = $false

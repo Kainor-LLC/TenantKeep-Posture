@@ -340,9 +340,10 @@ Describe 'Invoke-PostureCheckEvaluation' {
     }
 
     # M152: a live tenant's subscriptions held Defender_for_Business_servers, which Microsoft's licensing CSV of
-    # 2026-12-10 does not list. As a part number the report did not know, it left E3, E5, Business Premium, Entra Suite
-    # and the suite names not known, so PV-001 and others had no answer. It is a known add-on now, and its plans (seen
-    # on that tenant) bring no feature token: Defender for Business server onboarding is nothing E5 or Entra Suite brings.
+    # 2026-12-10 does not list. As a part number the report did not know, it left E3, E5 and the E5 suite names not
+    # known, and Business Premium only where the tenant did not hold it, so PV-001 and others had no answer. It is a
+    # known add-on now, and its plans (seen on that tenant) bring no feature token: Defender for Business server
+    # onboarding is nothing E5 or Entra Suite brings.
     It 'knows Defender for Business servers beside Business Premium, and takes no licence token from it' {
         $toPlans = { param([string[]] $Names) @($Names | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }
         $spb = @{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(& $toPlans 'AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1') }

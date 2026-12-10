@@ -825,6 +825,14 @@ function ConvertTo-PostureReportHtml {
     $staleFiles = @($(if ($rh -and $rh.Contains('stale')) { $rh.stale })); $cutShort = @($(if ($rh -and $rh.Contains('cutShort')) { $rh.cutShort }))
     $notAttempted = @($(if ($rh -and $rh.Contains('notAttempted')) { $rh.notAttempted }))
     $interrupted = ($stopped.Count + $unfinished.Count + $staleFiles.Count + $cutShort.Count + $notAttempted.Count) -gt 0
+    # A later attempt this sign-in could not reach: the read made earlier in the run stands, and is what the checks read.
+    $keptEarlier = @($(if ($rh -and $rh.Contains('keptEarlier')) { $rh.keptEarlier }))
+    if ($keptEarlier.Count) {
+        & $w "<h3>Kept From an Earlier Read</h3><p>$(Format-PostureCount $keptEarlier.Count 'step was' 'steps were') tried again with a sign-in that cannot read $(if ($keptEarlier.Count -eq 1) { 'it' } else { 'them' }). The read made earlier in this run is kept, and the checks are judged on it:</p>"
+        & $w '<table><thead><tr><th>Domain</th><th>Step</th><th>Read</th><th>Tried Again</th><th>Why Not Read Again</th></tr></thead><tbody>'
+        foreach ($x in $keptEarlier) { & $w "<tr><td>$(& $h $x.collector)</td><td>$(& $h $x.step)</td><td>$(& $h (& $fmtDate $x.readUtc))</td><td>$(& $h (& $fmtDate $x.triedUtc))</td><td>$(& $h $x.message)</td></tr>" }
+        & $w '</tbody></table>'
+    }
     if ($interrupted) {
         & $w '<h3>Where the Collection Stopped</h3>'
         if ($unfinished.Count) { & $w "<p class=`"banner warn`"><strong>$(Format-PostureCount $unfinished.Count 'domain' 'domains') did not finish: $(& $h ($unfinished -join ', ')).</strong> The process stopped before the end. $(if ($unfinished.Count -eq 1) { 'Its' } else { 'Their' }) checks say not evaluated. This collects only what is missing, into the same run:</p><div class=`"cmd`"><code id=`"cmd-resume-stopped`">$(& $h $rh.resume)</code><button type=`"button`" data-copy=`"cmd-resume-stopped`">Copy</button></div>" }

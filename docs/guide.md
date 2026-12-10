@@ -400,7 +400,10 @@ folder. A domain is collected again whole, since later steps use what earlier on
 A run that stopped part way (the machine slept, the window was closed, the process was killed) resumes the same
 way: the run's journal says which domains finished, and only the one it stopped in and the ones after it are
 collected. Run Health says where it stopped. A file left from an earlier attempt, whose step ran again and could
-not write it, is not read: the checks that need it say not evaluated.
+not write it, is not read: the checks that need it say not evaluated. One exception: a step that the later attempt's
+sign-in cannot reach at all, and that read nothing, such as the two Teams app reads in a resume without
+`-TeamsAppSignIn`. The read made earlier in the run is kept, and Run Health lists it under Kept From an Earlier Read
+with the time it was made.
 
 A long run can outlast its sign-in. Admin accounts often have a Conditional Access sign-in frequency of a few hours,
 and past it Microsoft refuses every renewal until the admin signs in again. The run says so before the long reads

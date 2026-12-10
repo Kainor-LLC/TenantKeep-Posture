@@ -133,7 +133,9 @@ function Get-PostureLicenseAdvice {
             $reach = @($data.bundles | Where-Object { $_.kind -eq 'addon' -and (& $fits $_) -and (& $onBase $_ $bases) -and @($_.features | Where-Object { $wanted.Contains([string]$_) }).Count -gt 0 })
             foreach ($b in $reach) { foreach ($x in @($b.features)) { $f = $data.features[[string]$x]; if ($f.Contains('requires')) { foreach ($r in @($f.requires)) { $null = $wanted.Add([string]$r) } } } }
         } while ($wanted.Count -gt $before)
-        $inPlay = @(@($reach) + @($candidateSuites) + @($heldBundles) | Where-Object { $_ })
+        # A held add-on that brings no feature compared here (Defender for Business servers) is left out: its price
+        # enters no sum (above), so a price file that lacks it can still compare by price.
+        $inPlay = @(@($reach) + @($candidateSuites) + @($heldBundles | Where-Object { $_.kind -ne 'addon' -or @($_.features).Count -gt 0 }) | Where-Object { $_ })
         $withoutPrice = @($inPlay | Where-Object { -not $Price.Contains([string]$_.sku) -or $null -eq $Price[[string]$_.sku] } | ForEach-Object { [string]$_.name } | Select-Object -Unique)
         $usePrice = ($withoutPrice.Count -eq 0)
     }

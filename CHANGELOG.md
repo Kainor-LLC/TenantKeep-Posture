@@ -256,6 +256,12 @@ Every change, entry by entry.
 - A resume seconds after a killed run could be refused for up to ten minutes on macOS: the killed process is listed
   until its parent collects it, and its heartbeat was still fresh. A process in that state now counts as gone, on
   macOS and Linux. Reading a process's state no longer changes `$LASTEXITCODE` in your session.
+- A resume without `-TeamsAppSignIn` no longer throws away the Teams app settings and app availability that an
+  earlier attempt in the same run read with it. When a step fails only because this sign-in cannot reach its source,
+  and reads nothing, the read made earlier in the run is kept: no failure is recorded, the console says so with the
+  time of the kept read, and Run Health lists it under Kept From an Earlier Read with both times. CL-014 and CL-029
+  keep their answers. A failure that can mean the tenant changed still replaces the earlier read: a permission
+  refused, a read that failed part way, or a Conditional Access refusal of the Teams sign-in itself.
 
 ### Wording
 

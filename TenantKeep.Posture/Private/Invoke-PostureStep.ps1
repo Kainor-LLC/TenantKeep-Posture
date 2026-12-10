@@ -1,8 +1,47 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 # Steps not attempted in this process because their sign-in had ended; the collection counts them per domain.
 $script:PostureStepsSkipped = 0
-# How each step ended in this process, by "<collector>|<label>": done (or kept), failed or skipped. -DependsOn reads it.
+# How each step ended in this process, by "<collector>|<label>": done (or kept), failed, skipped, or unreached (this
+# sign-in could not reach it and an earlier read stands). -DependsOn reads it: only done counts.
 $script:PostureStepOutcome = @{}
+
+function ConvertTo-PostureSignInModeError {
+    <#
+    .SYNOPSIS
+        The error a step throws when the run's sign-in cannot reach a source at all, before anything is read: the
+        exception carries Data.SignInMode = $true.
+    .DESCRIPTION
+        Such a failure says how the run signed in, not what the tenant holds. Invoke-PostureStep reads the marker
+        (Test-PostureSignInModeError), never the message: when the same run read the step earlier, that read stands.
+        Use it only where the sign-in mode is the whole reason, never for a refusal (403), which can mean a
+        permission was taken away, nor after the step has written anything.
+    .PARAMETER Message
+        What the step says, in words, with how a run does read it.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Exception])]
+    param([Parameter(Mandatory)] [string] $Message)
+
+    $exception = [System.InvalidOperationException]::new($Message)
+    $exception.Data['SignInMode'] = $true
+    return $exception
+}
+
+function Test-PostureSignInModeError {
+    <#
+    .SYNOPSIS
+        Whether a step's error is one ConvertTo-PostureSignInModeError made: the exception, or one it is wrapped in.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [AllowNull()] [System.Management.Automation.ErrorRecord] $ErrorRecord)
+
+    if (-not $ErrorRecord) { return $false }
+    for ($e = $ErrorRecord.Exception; $e; $e = $e.InnerException) {
+        if ($e.Data.Contains('SignInMode') -and $e.Data['SignInMode'] -eq $true) { return $true }
+    }
+    return $false
+}
 
 function Invoke-PostureStep {
     <#
@@ -22,6 +61,11 @@ function Invoke-PostureStep {
         A step that writes a file and then fails leaves the file: it is what the step could read. The journal has the
         file under the step's attempt and the attempt's failure after it, and Get-PosturePartialEvidence names it as
         read in part, with the step's message.
+
+        A step that fails with ConvertTo-PostureSignInModeError's marker (the run's sign-in cannot reach the source
+        at all) and wrote nothing, in a run whose journal holds a read of it whose files are as they were written
+        (Get-PostureEarlierRead), records no failure: the journal says "unreached" with when the kept read was
+        made, and that read stays current. Any other failure supersedes an earlier read.
     .PARAMETER KeepKey
         What the step's result depends on besides the tenant (who holds a role, how many days count as stale). A
         result recorded under another key is not kept.
@@ -127,6 +171,21 @@ function Invoke-PostureStep {
         Write-Verbose "$Label failed at $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())`n$($_.ScriptStackTrace)"
         # What is read here, the warning and errors.txt, names the folder.
         $shown = Resolve-PostureResumeCommand -Text $message -Folder $Folder
+        # This sign-in cannot reach the source at all, and the attempt read nothing: a read made earlier in this run
+        # stands. The attempt says nothing about the tenant, so it writes no failure and leaves that read current;
+        # the journal records it, and Run Health says when the kept read was made. A failure without the marker (a
+        # permission taken away, a read that failed part way) supersedes the earlier read as before.
+        $earlier = $(if (Test-PostureSignInModeError -ErrorRecord $_) { Get-PostureEarlierRead -Folder $Folder -Label $Label })
+        if ($earlier) {
+            $readAt = $earlier.doneUtc.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
+            Write-Warning "$Label was not read again: $shown The read made earlier in this run, at $readAt UTC, is kept."
+            Write-PostureJournal -Folder $Folder -Entry @{ kind = 'step'; state = 'unreached'; collector = [string]$script:PostureCurrentCollector; step = $Label; seconds = [Math]::Round($stepClock.Elapsed.TotalSeconds, 1); cause = (Get-PostureFailureCause -Message $message); message = $message; readUtc = $earlier.doneUtc.ToString('o') }
+            # Not 'done': this attempt returned nothing, and a step that reads what it returns must not run on nothing.
+            $script:PostureStepOutcome[$outcomeKey] = 'unreached'
+            Invoke-PostureStepCompleted -Folder $Folder -Step $Label -State done -From $filesFrom
+            $script:PostureCurrentStep = $outerStep
+            return
+        }
         Write-Warning "$Label failed: $shown"
         Invoke-PostureFolderLock -Folder $Folder -Script { Add-Content -Path (Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.txt') -Value "$Label :: $shown" }
         # Where it stopped and the request it was making, for whoever is asked to look (Get-PostureSupportDetail).

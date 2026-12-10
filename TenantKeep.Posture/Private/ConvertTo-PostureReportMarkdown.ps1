@@ -429,6 +429,13 @@ function ConvertTo-PostureReportMarkdown {
         if (@($rh.stale).Count) { & $line 'Files left from an earlier attempt, not read:'; & $line; & $table @('File', 'Domain', 'Step') @(foreach ($x in $rh.stale) { , @($x.file, $x.collector, $x.step) }) }
         if (@($rh.cutShort).Count) { $names = @($rh.cutShort | ForEach-Object { & $code $_ }) -join ', '; & $line "Files that were not finished, never read: $names"; & $line }
     }
+    if ($rh -and $rh.Contains('keptEarlier') -and @($rh.keptEarlier).Count) {
+        & $line '### Kept from an earlier read'
+        & $line
+        & $line "$(Format-PostureCount @($rh.keptEarlier).Count 'step was' 'steps were') tried again with a sign-in that cannot read $(if (@($rh.keptEarlier).Count -eq 1) { 'it' } else { 'them' }). The read made earlier in this run is kept, and the checks are judged on it."
+        & $line
+        & $table @('Domain', 'Step', 'Read', 'Tried again', 'Why not read again') @(foreach ($x in $rh.keptEarlier) { , @($x.collector, $x.step, (& $fmtDate $x.readUtc), (& $fmtDate $x.triedUtc), $x.message) })
+    }
     if ($rh -and $rh.Contains('serviceHealth') -and @($rh.serviceHealth).Count -gt 0) {
         & $line '### Microsoft service health when this run was made'
         & $line
