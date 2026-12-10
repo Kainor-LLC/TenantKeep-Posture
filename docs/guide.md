@@ -436,7 +436,8 @@ copy made to share and in the diagnostics zip (the copy made to share also repla
 in it): the run's folder as `<run folder>`, the client folder as `<the client folder>`, the folders above them as
 `<a folder of this machine>` (up to your home folder, which is written `~`), and a script outside the module and your
 home folder by its file name, since a folder above it can name your account, as is any other data, log or settings
-file there (`/opt/<account>-data/x.json` is `x.json`); a Graph or Azure path and a web address stay as they are. For
+file there (`/opt/<account>-data/x.json` is `x.json`, and so is `/reports/<account>/x.json`); a versioned Graph path, one
+that starts with a Graph name in camel case (`/deviceManagement/...`), an Azure path and a web address stay as they are. For
 the whole run's logs at once:
 
 ```powershell
@@ -513,10 +514,19 @@ name in the tenant, the word is hidden: too much rather than too little. The fol
 what they are: the run's folder as `<run folder>` (a command to collect again reads
 `Resume-PostureRun -Path <run folder>`), the client folder as `<the client folder>`, the profile's and the earlier
 run's folders likewise, and the folders above the run and client folders, which can name your account, as
-`<a folder of this machine>` (up to your home folder, or to a folder just below the root such as /tmp). Your home folder is written `~`. Any other folder a message names
-(/opt/..., /Volumes/..., a drive the run does not use) can still appear, and so can these folders in a spelling that
-is not looked for: percent-encoded (`%20` for a space), in another letter case on macOS, or already written with `~`
-in the message.
+`<a folder of this machine>` (up to your home folder, or to a folder just below the root such as /tmp). Your home folder is written `~`. A script, or a data, log or settings
+file, anywhere else is written by its file name, as in the block for support (`/opt/<account>-data/x.json` is
+`x.json`), and so is a Graph path with no version whose first part is an ordinary word (`/reports/...`,
+`/users/...`), which cannot be told from a folder; a versioned Graph path, an Azure path, a web address, a registry key and a path after an environment variable
+(`%ProgramFiles%\...`) stay as they are. These can still appear: a folder with no such file at its end that a message
+names (/opt/..., /Volumes/..., a drive the run does not use); a data file's path with a space in it outside quotes; a
+path cut short before its file name; a file of a kind not on the module's list (data, logs, settings, certificates,
+programs); and these folders in a spelling that is not looked for: percent-encoded (`%20` for a space), in another
+letter case on macOS, or already written with `~` in the message. An Azure path is hidden whole, a resource's name with
+a space included where the path goes on after it. A last name with a space and nothing after it
+(`.../metricAlerts/High CPU on Payroll VM`) keeps the words after its first space, which cannot be told from a
+sentence, and so does a name whose later word holds a full stop (`.../sites/Contoso Payroll v2.0/slots/x` keeps
+`Payroll v2.0/slots/x`).
 
 It cannot know a name that no evidence file holds as a name: one a service wrote into an error message, one typed into
 a description, one in a file you import, a custom baseline or a folder, a person by a first name alone, and a name

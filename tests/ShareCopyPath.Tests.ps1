@@ -60,6 +60,14 @@ BeforeAll {
         try { $null = Invoke-PostureStep -Label 'Client profile' -Folder $Ev -Script { throw "Could not read $(Join-Path $Client 'profile.json')" } 3>$null }
         finally { $script:PostureCurrentCollector = $null }
     }
+    # M145 items 1 and 2: scripts and data files outside the home, run and module folders, whose folders name the
+    # account, and an Azure resource id with a spaced part that goes on with a slash.
+    InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+        param($Ev)
+        $script:PostureCurrentCollector = 'Entra'
+        try { $null = Invoke-PostureStep -Label 'Local tools' -Folder $Ev -Script { throw "Could not load /opt/qzvowner/Get-Thing.ps1, /opt/qzv owner/My Scripts/Get-Other.ps1 and /opt/qzvowner-data/x.json; '/opt/qzv owner/x y.json' and /subscriptions/123/resourceGroups/rg/providers/Microsoft.Web/sites/qzvgroup Payroll/x.ps1 too" } 3>$null }
+        finally { $script:PostureCurrentCollector = $null }
+    }
     $script:Out = Join-Path $script:Root 'out'
     $null = New-PostureReport -Evidence $ev -Client $script:Client -Redact -OutputPath $script:Out
     $script:Files = 'report.html', 'report.md', 'ai-brief.md', 'findings.json'
@@ -116,6 +124,25 @@ Describe 'The run''s folder outside the home folder, in a copy made to share' {
         ($blocks -join "`n") | Should -Not -Match 'zqkclient'
     }
 
+    It 'names no folder of a path outside the home, run and module folders, nor a part of an Azure resource id, in any file of share/ (M145)' {
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $script:Out 'share') -Recurse -File)
+        $files.Count | Should -BeGreaterThan 3
+        foreach ($f in $files) {
+            $said = [System.IO.File]::ReadAllText($f.FullName)
+            foreach ($part in $script:Account, 'qzv owner', 'My Scripts', 'qzvgroup', 'Payroll/x.ps1') {
+                [regex]::Match($said, ".{0,60}$([regex]::Escape($part)).{0,60}", 'IgnoreCase').Value | Should -BeNullOrEmpty -Because "$part is a folder of this machine's or a part of a resource id, in share/$($f.Name)"
+            }
+        }
+        # The file names stay, which is what support and the reader need.
+        $script:Text['share/report.html'] | Should -Match 'Could not load Get-Thing\.ps1, Get-Other\.ps1 and x\.json; (&#39;|'')x y\.json(&#39;|'') and resource-\d{3} too'
+    }
+
+    It 'still embeds JSON that parses, in share/report.html (M145)' {
+        $blocks = @([regex]::Matches($script:Text['share/report.html'], '(?s)<script type="application/json" id="([^"]+)">(.*?)</script>'))
+        $blocks.Count | Should -BeGreaterThan 0
+        foreach ($b in $blocks) { { $null = $b.Groups[2].Value | ConvertFrom-Json -Depth 64 } | Should -Not -Throw -Because "the block $($b.Groups[1].Value) is read by the page" }
+    }
+
     It 'writes the profile in the client folder by the client folder''s placeholder, in share/<_>' -ForEach 'report.html', 'report.md' {
         $said = $script:Text["share/$_"]
         $said | Should -Match '(<|&lt;)the client folder(>|&gt;)[\\/]profile\.json'
@@ -132,7 +159,8 @@ Describe 'A local path in the redactor' {
         @{ Where = 'the end of a sentence'; Text = 'It is {root}.'; Shown = 'It is <run folder>.' }
         @{ Where = 'a file address, as .NET writes it'; Text = 'Could not load file or assembly file://{root}/evidence/x.dll.'; Shown = 'Could not load file or assembly file://<run folder>/evidence/x.dll.' }
         @{ Where = 'the folder above it'; Text = 'The folder {parent} is full.'; Shown = 'The folder <a folder of this machine> is full.' }
-        @{ Where = 'a folder beside it'; Text = 'Read {parent}/other/y.json.'; Shown = 'Read <a folder of this machine>/other/y.json.' }
+        # M145: the folders between a folder above the run and the file are left out, as the support text leaves them.
+        @{ Where = 'a folder beside it'; Text = 'Read {parent}/other/y.json.'; Shown = 'Read <a folder of this machine>/y.json.' }
         @{ Where = 'the folder two above it'; Text = 'The folder /work/-Users-qzvowner-x is full.'; Shown = 'The folder <a folder of this machine> is full.' }
         @{ Where = 'a message cut short inside the folder above it'; Text = 'Could not read /work/-Users-qzvowner-x/3f2b9c...'; Shown = 'Could not read <a folder of this machine>' }
         @{ Where = 'a message cut short inside the account''s folder'; Text = 'Could not read /work/-Users-qzv...'; Shown = 'Could not read <a folder of this machine>' }
@@ -150,6 +178,112 @@ Describe 'A local path in the redactor' {
         $made.report['runHealth']['said'] | Should -BeExactly $Shown
         $made.report['story']['said'] | Should -BeExactly $Shown -Because 'a part the walk leaves as it is is searched for the folders too'
         $made.report['appendix']['evidence'] | Should -BeExactly '<run folder>'
+    }
+
+    It 'writes a path outside the home, run and module folders <Why>, in the copy made to share (M145 item 1)' -ForEach @(
+        @{ Why = 'by its file name, a script'; Text = 'Could not load /opt/qzvowner/Get-Thing.ps1 today'; Shown = 'Could not load Get-Thing.ps1 today' }
+        @{ Why = 'by its file name, a script with spaces in its folders'; Text = 'Could not load /opt/qzv owner/My Scripts/Get-Thing.ps1 today'; Shown = 'Could not load Get-Thing.ps1 today' }
+        @{ Why = 'by its file name, a script ending a sentence'; Text = 'Could not run /opt/qzvowner-data/Get-It.ps1. Then stop.'; Shown = 'Could not run Get-It.ps1. Then stop.' }
+        @{ Why = 'by its file name, a data file'; Text = 'Could not read /opt/qzvowner-data/x.json or C:\qzvowner\y.csv today'; Shown = 'Could not read x.json or y.csv today' }
+        @{ Why = 'by its whole file name, a data file with more after its kind'; Text = 'Kept /opt/qzvowner-data/x.json.old and /opt/qzvowner/logs/app.log.5'; Shown = 'Kept x.json.old and app.log.5' }
+        @{ Why = 'by its file name, in quotes with a space'; Text = "Could not read '/opt/qzv owner/x y.json' today"; Shown = "Could not read 'x y.json' today" }
+        @{ Why = 'by its file name, as a file address'; Text = 'Could not load file:///opt/qzvowner/b.ps1 today'; Shown = 'Could not load b.ps1 today' }
+        @{ Why = 'by its file name, on a share'; Text = 'Read \\fileserver\qzvowner\x.json today'; Shown = 'Read x.json today' }
+        @{ Why = 'by its file name, after an ordinary word that is also an HTTP verb'; Text = 'Could not delete /opt/qzvowner/x.json today'; Shown = 'Could not delete x.json today' }
+        @{ Why = 'by the folder above the run and its file name, a script under it'; Text = 'Could not load /work/-Users-qzvowner-x/qzvowner-scripts/Get-Thing.ps1 today'; Shown = 'Could not load <a folder of this machine>/Get-Thing.ps1 today' }
+        @{ Why = 'by the folder above the run and its file name, a data file under it'; Text = 'Read /work/-Users-qzvowner-x/tools/x.json. Then'; Shown = 'Read <a folder of this machine>/x.json. Then' }
+        @{ Why = 'by the folder above the run and its file name, in quotes with a space'; Text = "Read '/work/-Users-qzvowner-x/qzv owner/x y.json' today"; Shown = "Read '<a folder of this machine>/x y.json' today" }
+        @{ Why = 'as ~, under the home folder'; Text = 'Could not load /home/op/scripts/Get-Thing.ps1 today'; Shown = 'Could not load ~/scripts/Get-Thing.ps1 today' }
+        @{ Why = 'as it is, under the module'; Text = "Read <module>/Private/x.json and '<module>/Private/Get Thing.ps1'"; Shown = "Read <module>/Private/x.json and '<module>/Private/Get Thing.ps1'" }
+        @{ Why = 'as it is, a Graph path'; Text = 'GET /v1.0/domains/example.com, /beta/reports/x.csv and GET /deviceManagement/settings.json refused'; Shown = 'GET /v1.0/domains/example.com, /beta/reports/x.csv and GET /deviceManagement/settings.json refused' }
+        @{ Why = 'as it is, on a drive after an HTTP verb'; Text = 'GET C:\x\y.json refused'; Shown = 'GET C:\x\y.json refused' }
+        @{ Why = 'as it is, a web address'; Text = 'See https://example.test/qzv/x.json, //cdn.example.test/a/b.json and "https://example.test/a b/c.ps1"'; Shown = 'See https://example.test/qzv/x.json, //cdn.example.test/a/b.json and "https://example.test/a b/c.ps1"' }
+        @{ Why = 'as it is, a folder with no file'; Text = 'The folder /opt/tool is full; /opt/tool/x.json.d/conf too.'; Shown = 'The folder /opt/tool is full; /opt/tool/x.json.d/conf too.' }
+        @{ Why = 'as it is, where a sentence would be taken for a folder'; Text = 'The path /opt/tool is where the script lives and it is bad/Get-It.ps1 maybe'; Shown = 'The path /opt/tool is where the script lives and it is bad/Get-It.ps1 maybe' }
+        # M145 R1-5: what Windows or a service names, which is no folder of the account.
+        @{ Why = 'as it is, a Graph path with no version and no verb, where its first segment is Graph''s in camel case (M145 R2-1)'; Text = 'Graph answered 404 to /deviceManagement/reports/export.csv and /users/x/photo.json'; Shown = 'Graph answered 404 to /deviceManagement/reports/export.csv and photo.json' }
+        # M145 R2-1: a first folder spelled like a Graph segment that is an ordinary word is a folder of this machine.
+        @{ Why = 'by its file name, under a first folder named like a Graph segment (M145 R2-1)'; Text = 'Read /reports/qzvowner/x.json, /users/qzvowner/x.json and /admin/qzvowner/scripts/Get-It.ps1 today'; Shown = 'Read x.json, x.json and Get-It.ps1 today' }
+        @{ Why = 'by its file name, in quotes or as a file address, under a first folder named like a Graph segment (M145 R2-1)'; Text = "Read '/reports/qzv owner/x y.json' and file:///reports/qzvowner/b.ps1 today"; Shown = "Read 'x y.json' and b.ps1 today" }
+        @{ Why = 'by its file name, under a macOS home folder that is not this one, which Graph''s users does not cover'; Text = 'Read /Users/qzvowner/x.json today'; Shown = 'Read x.json today' }
+        @{ Why = 'as it is, a registry key'; Text = 'Read HKLM:\SOFTWARE\Policies\Contoso\agent.exe and HKEY_LOCAL_MACHINE:\x\y.dll'; Shown = 'Read HKLM:\SOFTWARE\Policies\Contoso\agent.exe and HKEY_LOCAL_MACHINE:\x\y.dll' }
+        @{ Why = 'as it is, after an environment variable'; Text = 'Run %ProgramFiles%\Microsoft\Edge\msedge.exe now'; Shown = 'Run %ProgramFiles%\Microsoft\Edge\msedge.exe now' }
+        @{ Why = 'as it is, inside a web address''s query or fragment'; Text = 'See https://x.test/?next=/a/b.json and https://entra.microsoft.com/#/a/b.html today'; Shown = 'See https://x.test/?next=/a/b.json and https://entra.microsoft.com/#/a/b.html today' }
+        @{ Why = 'by its file name, after a web address and a space'; Text = 'See https://x.test/a then /opt/qzvowner/z.json'; Shown = 'See https://x.test/a then z.json' }
+    ) {
+        $root = '/work/-Users-qzvowner-x/3f2b9c1e-7a4d-4e8b-9c2f-1d6e5a7b8c90/run-08'
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Said = $Text; Root = $root } {
+            param($Said, $Root)
+            Mock Get-PostureHomeRoot { '/home/op' }
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{
+                    charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+                    appendix = @{ evidence = $Root }
+                    runHealth = @{ said = $Said }
+                    story = @{ said = $Said }
+                    results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); reason = $Said })
+                })
+        }
+        $made.report['runHealth']['said'] | Should -BeExactly $Shown
+        $made.report['results'][0]['reason'] | Should -BeExactly $Shown -Because 'what a check says is searched as the Run Health view is'
+        $made.report['story']['said'] | Should -BeExactly $Shown -Because 'a part the walk leaves as it is is searched for the paths too'
+    }
+
+    It 'hides an Azure resource id whole in the copy made to share, <Why> (M145 item 2)' -ForEach @(
+        @{ Why = 'a resource''s spaced name that goes on with a slash included'; Said = 'Read /subscriptions/123/resourceGroups/rg/providers/Microsoft.Web/sites/Contoso Payroll/x.ps1 today'; Shown = '^Read resource-\d{3} today$' }
+        @{ Why = 'a child resource''s spaced name too'; Said = 'Read /subscriptions/123/resourceGroups/rg/providers/Microsoft.Web/sites/My Pay App/slots/Blue Slot/config today'; Shown = '^Read resource-\d{3} today$' }
+        @{ Why = 'a management group''s spaced name included'; Said = 'Read /providers/Microsoft.Management/managementGroups/Finance Team/x today'; Shown = '^Read resource-\d{3} today$' }
+        @{ Why = 'to its closing quote'; Said = 'Read "/subscriptions/123/resourceGroups/rg/providers/Microsoft.Web/sites/My App/x" today'; Shown = '^Read "resource-\d{3}" today$' }
+        @{ Why = 'to the end of its line'; Said = "Read /subscriptions/123/resourceGroups/rg/providers/Microsoft.Web/sites/a`none/x today"; Shown = "^Read resource-\d{3}`none/x today$" }
+        @{ Why = 'not into a web address after it'; Said = 'Read /subscriptions/123/resourceGroups/rg/providers/Microsoft.Web/sites/a https://example.test/a/b today'; Shown = '^Read resource-\d{3} https://example\.test/a/b today$' }
+        @{ Why = 'not across a comma'; Said = 'Read /subscriptions/123/resourceGroups/rg, then a/b today'; Shown = '^Read resource-\d{3}, then a/b today$' }
+        @{ Why = 'not across a sentence''s end'; Said = 'Read /subscriptions/123/resourceGroups/rg. Then a/b today'; Shown = '^Read resource-\d{3} Then a/b today$' }
+        @{ Why = 'not into words with no slash after them'; Said = 'Read /subscriptions/123/resourceGroups/rg today and stop'; Shown = '^Read resource-\d{3} today and stop$' }
+        # M145 R1-2: prose after an id keeps its words, and a sign-in name its own placeholder. A resource group's name
+        # holds no space (verify), so the id never goes past one there.
+        @{ Why = 'not into a sign-in name after a resource group'; Said = 'Read /subscriptions/1/resourceGroups/rg for jane@contoso.com/inbox today'; Shown = '^Read resource-\d{3} for user-\d{3}/inbox today$' }
+        @{ Why = 'not into a fraction after a resource group'; Said = 'Read /subscriptions/1/resourceGroups/rg has no lock and 3/5 others do'; Shown = '^Read resource-\d{3} has no lock and 3/5 others do$' }
+        @{ Why = 'not into a type named after a resource'; Said = 'Read /subscriptions/1/resourceGroups/rg/providers/Microsoft.Compute/disks/d1 of type Microsoft.Compute/disks is unattached'; Shown = '^Read resource-\d{3} of type Microsoft\.Compute/disks is unattached$' }
+        @{ Why = 'not into a fraction after a resource'; Said = 'Read /subscriptions/1/resourceGroups/rg/providers/Microsoft.Web/sites/a has 3/5 slots free'; Shown = '^Read resource-\d{3} has 3/5 slots free$' }
+        @{ Why = 'not into a sign-in name after a resource'; Said = 'Read /subscriptions/1/resourceGroups/rg/providers/Microsoft.Web/sites/a for jane@contoso.com/inbox today'; Shown = '^Read resource-\d{3} for user-\d{3}/inbox today$' }
+        @{ Why = 'not into a SharePoint address after a resource'; Said = 'Read /subscriptions/1/resourceGroups/rg/providers/Microsoft.Web/sites/a see https://contoso.sharepoint.com/sites/x today'; Shown = '^Read resource-\d{3} see site-\d{3} today$' }
+        @{ Why = 'the same placeholder for the same resource, whatever prose follows'; Said = 'Read /subscriptions/1/resourceGroups/rg for jane@contoso.com/inbox and /subscriptions/1/resourceGroups/rg has 3/5 done'; Shown = '^Read (resource-\d{3}) for user-\d{3}/inbox and \1 has 3/5 done$' }
+    ) {
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Said = $Said } {
+            param($Said)
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = 'Contoso'; clientName = $null; runHealth = @{ said = $Said }; results = @() })
+        }
+        $made.report['runHealth']['said'] | Should -Match $Shown
+    }
+
+    It 'keeps every key that differs only in the folders hidden, a key already so written included, in a part the walk leaves as it is and in what a check observed (M145 R1-6)' {
+        $made = InModuleScope TenantKeep.Posture {
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{
+                    charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+                    story = [ordered]@{ '/opt/qzva/x.json' = 'first'; 'x.json' = 'second'; '/opt/qzvb/x.json' = 'third' }
+                    results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); observed = [ordered]@{ files = [ordered]@{ '/opt/qzva/x.json' = 'first'; 'x.json' = 'second'; '/opt/qzvb/x.json' = 'third' } } })
+                })
+        }
+        foreach ($table in $made.report['story'], $made.report['results'][0]['observed']['files']) {
+            @($table.get_Keys()) | Should -Be @('x.json', 'x.json (2)', 'x.json (3)')
+            $table['x.json'] | Should -BeExactly 'first'
+            $table['x.json (2)'] | Should -BeExactly 'second' -Because 'a key written as the first was hidden must not replace it (M145 R2-2)'
+            $table['x.json (3)'] | Should -BeExactly 'third' -Because 'a later key must not replace an earlier one'
+        }
+    }
+
+    It 'leaves the catalog''s own text as it is, a path in it included, where Run Health''s is written by its file name (M145 R1-7)' {
+        $said = 'Edit /etc/ssh/sshd.config and C:\ProgramData\Agent\agent.ini first.'
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Said = $said } {
+            param($Said)
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{
+                    charts = $null; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @()
+                    catalogText = [ordered]@{ 'XX-001' = [ordered]@{ narrative = $Said; remediation = $Said } }
+                    runHealth = @{ said = $Said }
+                })
+        }
+        $made.report['catalogText']['XX-001']['narrative'] | Should -BeExactly $said
+        $made.report['catalogText']['XX-001']['remediation'] | Should -BeExactly $said
+        $made.report['runHealth']['said'] | Should -BeExactly 'Edit sshd.config and agent.ini first.' -Because 'the same text outside the catalog is searched'
     }
 
     It 'leaves a folder whose name starts with the run folder''s as it is' {
@@ -268,6 +402,12 @@ Describe 'Hide-PostureLocalFolder' {
         @{ Why = 'straight after a colon, by its file name (M140 R1-6)'; Text = 'path:/opt/qzvowner/secret.json and script:/opt/qzvowner/Get-It.ps1'; Shown = 'path:secret.json and script:Get-It.ps1' }
         @{ Why = 'on a share, by its file name'; Text = 'Read \\fileserver\qzvowner\x.json today'; Shown = 'Read x.json today' }
         @{ Why = 'as a web address, as it is'; Text = 'See https://example.test/qzv/x.json and "https://example.test/a b/c.ps1"'; Shown = 'See https://example.test/qzv/x.json and "https://example.test/a b/c.ps1"' }
+        # M145 R1-5: the patterns this text shares with the copy made to share.
+        @{ Why = 'as a Graph path with no version and no verb, as it is (M145 R1-5)'; Text = 'Graph answered 404 to /deviceManagement/reports/export.csv'; Shown = 'Graph answered 404 to /deviceManagement/reports/export.csv' }
+        @{ Why = 'under a first folder named like a Graph segment, by its file name (M145 R2-1)'; Text = 'Read /reports/qzvowner/x.json, /users/qzvowner/x.json and /admin/qzvowner/scripts/Get-It.ps1 today'; Shown = 'Read x.json, x.json and Get-It.ps1 today' }
+        @{ Why = 'in quotes or as a file address under a first folder named like a Graph segment, by its file name (M145 R2-1)'; Text = "Read '/reports/qzv owner/x y.json' and file:///reports/qzvowner/b.ps1 today"; Shown = "Read 'x y.json' and b.ps1 today" }
+        @{ Why = 'as a registry key or after an environment variable, as it is (M145 R1-5)'; Text = 'Read HKLM:\SOFTWARE\Policies\Contoso\agent.exe and %ProgramFiles%\Microsoft\Edge\msedge.exe'; Shown = 'Read HKLM:\SOFTWARE\Policies\Contoso\agent.exe and %ProgramFiles%\Microsoft\Edge\msedge.exe' }
+        @{ Why = 'inside a web address''s query or fragment, as it is (M145 R1-5)'; Text = 'See https://x.test/?next=/a/b.json and https://entra.microsoft.com/#/a/b.html'; Shown = 'See https://x.test/?next=/a/b.json and https://entra.microsoft.com/#/a/b.html' }
         @{ Why = 'under the module, the run or the home folder, by those'; Text = "Read <module>/Private/x.json, '<module>/Private/Get Thing.ps1', /work/tool/-Users-qzvowner-x/g/run-08/x.json and '/home/op/my scripts/x.ps1'"; Shown = "Read <module>/Private/x.json, '<module>/Private/Get Thing.ps1', <run folder>/x.json and '~/my scripts/x.ps1'" }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } {

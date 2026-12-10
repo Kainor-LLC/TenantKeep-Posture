@@ -1,7 +1,15 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 
 # What is found by its shape, each group a kind: a directory path in Azure, an address, a sign-in name, a security id,
-# an id, an IP address (four parts of 0 to 255, or IPv6), a SharePoint host and an onmicrosoft.com name. A sign-in name
+# an id, an IP address (four parts of 0 to 255, or IPv6), a SharePoint host and an onmicrosoft.com name. An Azure path
+# runs to a space, a quote, a comma, a semicolon or a bracket. A resource's name can hold a space where a resource
+# group's cannot (verify), so it goes past a space only at the end of a name, the third part after /providers/ or
+# every second part after that (/providers/Microsoft.Web/sites/Contoso Payroll/slots/x), and only where up to four
+# words lead on to a slash and a further part of the path. Not past a space after a full stop, comma, semicolon or
+# exclamation mark; none of those words holds an @, a colon (a web address), a full stop (a type such as
+# Microsoft.Compute/disks) or a ~; and not across digits on both sides of the slash (3/5), nor across a line. A last
+# name with a space and nothing after it keeps the words after its space (/metricAlerts/High CPU on Payroll VM keeps
+# CPU on Payroll VM): nothing tells them from a sentence. A sign-in name
 # in a Graph address can have its @ written %40. A SharePoint host of every cloud (-df, -mil.us, .us, .cn, .de), with its
 # path to the end as the support text takes it (ConvertTo-PostureSupportText, $script:PostureSiteRest: up to ten words of
 # a last file name, not from a quote on, before .json not across a sentence's end or an HTTP status, and no web
@@ -14,7 +22,7 @@
 $script:PostureShapePattern = [regex]::new(@(
         '(?<keep>\{(?:name|user|site|id|ip|resource|folder|client)\})'
         '(?<site>(?<=(?<sq>[''"`]))(?:https?://)?(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<sq>(?![\p{L}\p{N}]| [^"\s<>\\/]+/| (?:(?![''"`])[^"\s<>\\/]+ ){0,9}(?![''"`])[^"\s<>\\/]+\.(?:docx?|docm|xlsx?|xlsm|pptx?|pptm|pdf|txt|csv|one|vsdx|msg|md|zip|aspx|png|jpe?g|mp4)(?![\p{L}\p{N}])| (?:(?![''"`])(?!(?i:returned|status|code|error|HTTP|gave|answered):? [45]\d\d(?![\p{L}\p{N}]))[^"\s<>\\/]+(?<![.,;!]) ){0,9}(?![''"`])[^"\s<>\\/]+\.json(?![\p{L}\p{N}])))|(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<sq>))|(?:https?://)?(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:/[^"\s<>\\]*(?:(?<=/Shared) Documents(?![\p{L}\p{N}])[^"\s<>\\]*| [^"\s<>\\/]+(?<!:)/[^"\s<>\\]*| (?:(?![''"`])[^"\s<>\\/]+ ){0,9}(?![''"`])[^"\s<>\\/]+\.(?:docx?|docm|xlsx?|xlsm|pptx?|pptm|pdf|txt|csv|one|vsdx|msg|md|zip|aspx|png|jpe?g|mp4)(?![\p{L}\p{N}])| (?:(?![''"`])(?!(?i:returned|status|code|error|HTTP|gave|answered):? [45]\d\d(?![\p{L}\p{N}]))[^"\s<>\\/]+(?<![.,;!]) ){0,9}(?![''"`])[^"\s<>\\/]+\.json(?![\p{L}\p{N}]))*)?)'
-        '(?<resource>/(?:subscriptions|providers/Microsoft\.Management/managementGroups)/[^\s,;"''<>()]+)'
+        '(?<resource>/(?:subscriptions|providers/Microsoft\.Management/managementGroups)/[^\s,;"''<>()]+(?:(?<=/providers/[^/\s,;"''<>()]+(?: [^/\s,;"''<>()]+)*/[^/\s,;"''<>()]+(?: [^/\s,;"''<>()]+)*/[^/\s,;"''<>()]+(?: [^/\s,;"''<>()]+)*(?:/[^/\s,;"''<>()]+(?: [^/\s,;"''<>()]+)*/[^/\s,;"''<>()]+(?: [^/\s,;"''<>()]+)*)*)(?:(?<![.,;!]) [^\s,;"''<>()/:@.~]+){1,4}(?!(?<=\d)/\d)/[^\s,;"''<>()]+)*)'
         '(?<user>[\p{L}\p{N}._%+''#-]{1,128}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,24})'
         '(?<domain>(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}(?:(?:\.mail)?\.onmicrosoft\.(?:com|us|de|cn)|\.partner\.onmschina\.cn))'
         '(?<sid>S-1-5-21-\d+(?:-\d+)+)'
@@ -71,7 +79,9 @@ function ConvertTo-PostureRedactedReport {
         The folders of this machine the report names (the run's, the client's, the profile's and the earlier run's, and
         the folders above the run's and the client's) are written by what they are, <run folder>, <the client folder>
         and <a folder of this machine>, and a command that collects again names <run folder> for its folder: the folders
-        above them can name the account. Any other folder a message names stays (Hide-PostureLocalFolder).
+        above them can name the account. The home folder is written ~, and a script or a file anywhere else by its file
+        name, as the support text writes it (Hide-PostureOtherFolder): /opt/<account>-data/x.json is x.json. A web
+        address, a Graph or Azure path and a folder with no file at its end stay as they are.
 
         A name with no letter in it is a number too: Test-PostureNumberPlace says where it stays. Who accepted a risk and why is
         left out wherever it is said. Where a sentence holds a word that is also a name, the word is hidden: a group called Keys takes Keys out of
@@ -160,6 +170,23 @@ function ConvertTo-PostureRedactedReport {
         if (-not $Value -or ($Value.IndexOfAny([char[]]'/\') -lt 0 -and -not $Value.Contains('Resume-PostureRun'))) { return $Value }
         Hide-PostureLocalFolder -Text (ConvertTo-PostureUnresolvedCommand -Text $Value -As '<run folder>') -Folder $local -Above $localAbove
     }
+    # Then the home folder as ~ (which leaves a text already written so as it is), and a script or a file anywhere else
+    # by its file name, as the support text writes them (Hide-PostureOtherFolder): a folder outside those can name the
+    # account too (/opt/<account>-data/x.json).
+    $hideOther = {
+        param([string] $Value)
+        if (-not $Value -or $Value.IndexOfAny([char[]]'/\') -lt 0) { return $Value }
+        Hide-PostureOtherFolder -Text (ConvertTo-PostureTildePath -Text $Value)
+    }
+    # A key for a dictionary that holds one already: two keys that differ only in what is hidden (/opt/a/x.json and
+    # /opt/b/x.json are both x.json) are both kept, the second written with (2) after it, and so on.
+    $freeKey = {
+        param($Table, $Key)
+        if (-not $Table.Contains($Key)) { return $Key }
+        $n = 2
+        while ($Table.Contains("$Key ($n)")) { $n++ }
+        "$Key ($n)"
+    }
 
     $placeholder = {
         param([string] $Value, [string] $Kind)
@@ -183,10 +210,11 @@ function ConvertTo-PostureRedactedReport {
         $done = $null
         if ($memo.TryGetValue($Value, [ref]$done)) { return $done }
         if ($collecting) { Add-PostureWord -Text $Value -Word $word; $memo[$Value] = $Value; return $Value }
-        # The run's and the client's folders first, then the home folder as the page would write it: a name or an id
-        # inside a path must not break it up.
+        # The run's and the client's folders first, then the home folder as the page would write it and any other
+        # folder of a path: a name or an id inside a path must not break it up.
         $said = & $hidePath $Value
         $said = ConvertTo-PostureComposed $(if ($said.IndexOfAny([char[]]'/\') -ge 0) { ConvertTo-PostureTildePath -Text $said } else { $said })
+        $said = & $hideOther $said
         # Why a risk was accepted is the customer's own sentence, wherever it is said.
         foreach ($reason in $justified) { if ($said.Contains($reason, [System.StringComparison]::OrdinalIgnoreCase)) { $said = $said.Replace($reason, 'the reason is left out of this copy', [System.StringComparison]::OrdinalIgnoreCase) } }
         # The client folder, as a part of a path: its name is the customer's, whatever word it is.
@@ -230,6 +258,7 @@ function ConvertTo-PostureRedactedReport {
                 # A grid's counts are keyed by the labels of its rows, and what a check observed by the objects themselves;
                 # the cells of one row are keyed by the module's own columns.
                 $to = $(if ($Key -eq 'cells' -and $Section -eq 'charts' -and $x -isnot [System.Collections.IDictionary] -or ($Section -eq 'observed' -and $Key -ne 'observed')) { & $text $name } else { $k })
+                $to = & $freeKey $out $to
                 $inside = $(if ($name -in 'observed', 'thresholds', 'affected', 'charts', 'inventory') { $name } else { $Section })
                 # An affected row the provider named in the module's own words (moduleLabel: "Windows baseline", "antivirus"):
                 # the same text in every tenant, so it stays, even where the tenant has an object of that name.
@@ -438,6 +467,7 @@ function ConvertTo-PostureRedactedReport {
         param($Node)
         if ($Node -is [string]) {
             $said = & $hidePath $Node
+            if ($swapOther) { $said = & $hideOther $said }
             if ($said.Length -lt 36 -or $hiddenIds.get_Count() -eq 0) { return $said }
             return $idShape.Replace($said, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $to = $null; if ($hiddenIds.TryGetValue($m.Value, [ref]$to)) { $to } else { $m.Value } })
         }
@@ -447,6 +477,7 @@ function ConvertTo-PostureRedactedReport {
             foreach ($k in @($Node.get_Keys())) {
                 $was = $Node[$k]; $now = & $swap $was
                 $to = $(if ($k -is [string]) { & $swap $k } else { $k })
+                $to = & $freeKey $made $to
                 $made[$to] = $now
                 if ($to -cne $k -or (-not [object]::ReferenceEquals($was, $now) -and -not ($was -is [string] -and $was -ceq $now))) { $changed = $true }
             }
@@ -464,7 +495,9 @@ function ConvertTo-PostureRedactedReport {
         }
         return $Node
     }
-    foreach ($k in @($copy.get_Keys())) { if ($k -notin 'findings', 'tenantLogo') { $copy[$k] = & $swap $copy[$k] } }
+    # The catalog's own text is not searched for other paths (Hide-PostureOtherFolder): it is the same in every tenant,
+    # and a path it names is an example, not a folder of this machine.
+    foreach ($k in @($copy.get_Keys())) { if ($k -notin 'findings', 'tenantLogo') { $swapOther = $k -ne 'catalogText'; $copy[$k] = & $swap $copy[$k] } }
     # The brand after that: the client's logo goes, and the logo and icon of whoever prepared it are files on this
     # machine the page reads, never shown as paths, so they stay as they are.
     if ($copy.Contains('brand') -and $copy['brand'] -is [System.Collections.IDictionary]) {

@@ -14,11 +14,22 @@
 # words to a part at most, so a sentence that runs on to a later slash is no folder ("/opt/qzv is where the script
 # lives and it is bad/Get-It.ps1" stays). Not a path whose first folder is an API's (/subscriptions/1/resourceGroups/
 # rg one/providers/x.ps1), as for any other file below.
+# A first folder that is an API's: an Azure or a versioned path (v1.0, beta, api, subscriptions, providers) in any case,
+# and a Graph path with no version (/deviceManagement/reports/export.csv, as a message quotes the request) whose first
+# segment is one of Graph's in camel case, as Graph spells it, after a root that is no drive's and with a forward slash.
+# Only those: a first segment that is an ordinary word (/reports, /users, /admin, /sites, /me) can be a folder of this
+# machine (/reports/<account>/x.json, /Users/<account>/x.json on macOS), so such a path is written by its file name.
+# A path that starts with one of the others stays: support needs to read it.
+$script:PostureApiFolder = '(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?!(?<![A-Za-z]:[\\/])(?-i:deviceManagement|deviceAppManagement|identityGovernance|identityProtection|servicePrincipals|directoryRoles|directoryObjects|auditLogs|roleManagement|informationProtection)/)'
+# Where a path that is no API's does not start either: inside a web address (https://x.test/?next=/a/b.json,
+# https://entra.microsoft.com/#/a/b.html), after a registry hive (HKLM:\SOFTWARE\x\agent.exe), or after an
+# environment variable (%ProgramFiles%\x\y.exe). Each is a place Windows or a service names, not a folder of the account.
+$script:PostureNotPathStart = '(?<![A-Za-z][A-Za-z0-9+.-]*://[^\s"''<>]*)(?<!\bHK[A-Z_]+:)(?<!%)'
 $script:PosturePathPart = '[^\s\\/''"<>:|*?]+(?:(?<![.,;!]) (?!~)[^\s\\/''"<>:|*?]+){0,4}'
 $script:PostureScriptAboveRunPattern = [regex]::new('(?m)(?<=\bat [^\r\n]*?, <a folder of this machine>[\\/])[^\r\n]*?[\\/]([^\\/\r\n]+\.ps[md]?1)(?=: line \d+)', 'IgnoreCase, CultureInvariant')
 $script:PostureScriptFramePattern = [regex]::new('(?m)(?<=\bat [^\r\n]*?, )(?:[A-Za-z]:)?[\\/][^\r\n]*?[\\/]([^\\/\r\n]+\.ps[md]?1)(?=: line \d+)', 'IgnoreCase, CultureInvariant')
 $script:PostureScriptAboveRunPathPattern = [regex]::new("(?<=<a folder of this machine>[\\/])(?:$script:PosturePathPart[\\/]+)+(?=$script:PosturePathPart\.ps[md]?1(?![\w-]|\.\w))", 'IgnoreCase, CultureInvariant')
-$script:PostureScriptPathPattern = [regex]::new("(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:$script:PosturePathPart[\\/]+)+($script:PosturePathPart\.ps[md]?1)(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
+$script:PostureScriptPathPattern = [regex]::new("$script:PostureNotPathStart(?:(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:)))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)$script:PostureApiFolder(?:$script:PosturePathPart[\\/]+)+($script:PosturePathPart\.ps[md]?1)(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
 # The files a path that is no script can end in, which a message names: data, logs, settings, certificates, programs.
 # A closed list, so the last part of a Graph path (/v1.0/domains/example.com) is never taken for a file.
 $script:PostureFileExtension = 'ps[md]?1|json|jsonl|csv|txt|log|xml|html?|md|zip|lic|pem|cer|crt|pfx|key|dll|exe|so|dylib|config|ya?ml|bicep|ini|tmp|bak|part'
@@ -29,14 +40,14 @@ $script:PostureFileTail = '(?:(?:[.-][\p{L}\p{N}]+)+(?![\\/]))?'
 # A path in quotes, spaces and all, whose file is one of those: by its file name, in its quotes. One under a folder
 # above the run keeps that placeholder and loses the folders between.
 $script:PostureQuotedAboveRunPattern = [regex]::new("(?<q>['""])<a folder of this machine>(?<s>[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension)(?:[.-][\p{L}\p{N}]+)*)\k<q>", 'IgnoreCase, CultureInvariant')
-$script:PostureQuotedPathPattern = [regex]::new("(?<q>['""])(?:file://(?:/(?=[A-Za-z]:))?)?(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension)(?:[.-][\p{L}\p{N}]+)*)\k<q>", 'IgnoreCase, CultureInvariant')
+$script:PostureQuotedPathPattern = [regex]::new("(?<q>['""])(?:file://(?:/(?=[A-Za-z]:))?)?(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)$script:PostureApiFolder(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension)(?:[.-][\p{L}\p{N}]+)*)\k<q>", 'IgnoreCase, CultureInvariant')
 # Any other absolute path with no space in it whose file is one of those, as the script pattern finds one: by its file
 # name. Not a path whose first folder is an API's (v1.0, beta, subscriptions, providers), in quotes or not, nor one
 # straight after an HTTP verb in capitals (GET /deviceManagement/x.json; "could not delete /opt/x.json" is prose): a
 # Graph or Azure path is what support needs to read.
 # The file name is written alone, as the script rules write one, with no mark for the folders left out. One under a
 # folder above the run keeps that folder's placeholder and loses the folders between, as a script there does.
-$script:PostureFilePathPattern = [regex]::new("(?<!\b(?-i:GET|POST|PATCH|PUT|DELETE|HEAD) )(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^\s\\/'""<>:|*?]+[\\/]+)+([^\s\\/'""<>:|*?]+\.(?:$script:PostureFileExtension)$script:PostureFileTail)(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
+$script:PostureFilePathPattern = [regex]::new("(?<!\b(?-i:GET|POST|PATCH|PUT|DELETE|HEAD) )$script:PostureNotPathStart(?:(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:)))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)$script:PostureApiFolder(?:[^\s\\/'""<>:|*?]+[\\/]+)+([^\s\\/'""<>:|*?]+\.(?:$script:PostureFileExtension)$script:PostureFileTail)(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
 $script:PostureFileAboveRunPathPattern = [regex]::new("(?<=<a folder of this machine>[\\/])(?:[^\s\\/'""<>:|*?]+[\\/]+)+(?=[^\s\\/'""<>:|*?]+\.(?:$script:PostureFileExtension)$script:PostureFileTail(?![\w-]|\.\w))", 'IgnoreCase, CultureInvariant')
 # The placeholders this text and Hide-PostureLocalFolder write, each held as one character of its own while names are
 # taken out (ConvertTo-PostureSupportText): a name or a local name that is one of their words (name, machine, folder)
@@ -125,18 +136,8 @@ function ConvertTo-PostureSupportText {
     # Before the ~ rule, which would leave a run under the home folder no longer found by its whole path.
     $t = Hide-PostureRunAndClientFolder -Text $t -RunFolder $RunFolder -ClientFolder $ClientFolder
     $t = ConvertTo-PostureTildePath -Text $t -Anywhere
-    # A script anywhere else outside the home folder: its file name only. What is left of a path now starts with ~ or
-    # a placeholder (<module>, <run folder>, <a folder of this machine>), which neither pattern takes as a path.
-    $t = $script:PostureScriptAboveRunPattern.Replace($t, '$1')
-    $t = $script:PostureScriptFramePattern.Replace($t, '$1')
-    $t = $script:PostureScriptAboveRunPathPattern.Replace($t, '')
-    $t = $script:PostureScriptPathPattern.Replace($t, '$1')
-    # A path in quotes, a space in it or not, and any other file outside the home folder, the run and the module: by its
-    # file name too. Its folders can name the account (/opt/<account>-data/x.json), and support needs the file only.
-    $t = $script:PostureQuotedAboveRunPattern.Replace($t, '${q}<a folder of this machine>${s}${f}${q}')
-    $t = $script:PostureFileAboveRunPathPattern.Replace($t, '')
-    $t = $script:PostureQuotedPathPattern.Replace($t, '${q}${f}${q}')
-    $t = $script:PostureFilePathPattern.Replace($t, '$1')
+    # A script or a file anywhere else outside the home folder, the run and the module: by its file name.
+    $t = Hide-PostureOtherFolder -Text $t
     foreach ($p in $script:PosturePlaceholder) { $t = $t.Replace($p, $put[$p]) }
     # Every address next (a sign-in name, a SharePoint address, an onmicrosoft.com name), before any name: with a name
     # taken out first, https://contoso.sharepoint.com/sites/x would no longer be found as a site and would keep its
@@ -206,6 +207,38 @@ function ConvertTo-PostureSupportText {
     foreach ($n in $localNames) { $t = [regex]::Replace($t, "(?<![\p{L}\p{N}])$([regex]::Escape([string]$n))(?![\p{L}\p{N}])", $put[[string]$LocalName[$n]], 'IgnoreCase') }
     foreach ($k in $put.get_Keys()) { $t = $t.Replace($put[$k], $k) }
     return $t
+}
+
+function Hide-PostureOtherFolder {
+    <#
+    .SYNOPSIS
+        Text made to leave the machine with a script or a file outside the home folder, the run and the module written
+        by its file name: its folders can name the account (/opt/<account>-data/x.json), and the reader needs the file
+        only. The support text (ConvertTo-PostureSupportText) and the copy made to share (ConvertTo-PostureRedactedReport)
+        both write a path this way.
+    .DESCRIPTION
+        Run after the folders this machine knows are written by what they are (Hide-PostureLocalFolder) and the home
+        folder as ~ (ConvertTo-PostureTildePath): what is left of a path then starts with ~ or a placeholder (<module>,
+        <run folder>, <a folder of this machine>), which no pattern here takes as a path. One under a folder above the
+        run keeps that placeholder and loses the folders between. The patterns, and what they leave (a web address, a
+        Graph or Azure path, a path after an HTTP verb in capitals, a folder with no known file at its end), are
+        described where they are made, above ConvertTo-PostureSupportText.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [AllowNull()] [string] $Text)
+
+    if (-not $Text -or $Text.IndexOfAny([char[]]'/\') -lt 0) { return $Text }
+    # A script: in a line of a stack trace, whatever its folder holds, and elsewhere as $script:PosturePathPart allows.
+    $t = $script:PostureScriptAboveRunPattern.Replace($Text, '$1')
+    $t = $script:PostureScriptFramePattern.Replace($t, '$1')
+    $t = $script:PostureScriptAboveRunPathPattern.Replace($t, '')
+    $t = $script:PostureScriptPathPattern.Replace($t, '$1')
+    # A path in quotes, a space in it or not, and any other file of a known kind.
+    $t = $script:PostureQuotedAboveRunPattern.Replace($t, '${q}<a folder of this machine>${s}${f}${q}')
+    $t = $script:PostureFileAboveRunPathPattern.Replace($t, '')
+    $t = $script:PostureQuotedPathPattern.Replace($t, '${q}${f}${q}')
+    return $script:PostureFilePathPattern.Replace($t, '$1')
 }
 
 # The kinds of file a SharePoint address can end in after a space (/Secret Plan.docx), in the support text, other than
