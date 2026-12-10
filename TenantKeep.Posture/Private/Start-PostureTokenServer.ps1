@@ -63,7 +63,11 @@ function Invoke-PostureTokenService {
     # answered lands in that gap, and with one stream at a time it was dropped: the client's write failed with a
     # broken pipe, or its read ended with no answer. With the next stream open, the listening socket stays until the
     # service stops and a waiting connection is answered in its turn. On Windows the next instance is ready sooner.
-    $newStream = { [System.IO.Pipes.NamedPipeServerStream]::new($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 2, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::CurrentUserOnly) }
+    # Asynchronous as well as CurrentUserOnly: on Windows a pipe opened without it waits for a connection in a
+    # blocking call that cancelling the wait below does not end, so its task would not complete when the service is
+    # let go of (verify on Windows). On macOS and Linux the stream is a socket either way and the option changes
+    # nothing there.
+    $newStream = { [System.IO.Pipes.NamedPipeServerStream]::new($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 2, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::CurrentUserOnly -bor [System.IO.Pipes.PipeOptions]::Asynchronous) }
     # The wait for a connection is a poll of half a second, so that a service the main window let go of without
     # its stop arriving (Stop-PostureTokenServer marks the copy ended) ends within a second even when nobody connects
     # again: a thread left waiting would hold the PowerShell process open when it exits. The wait's task is always
@@ -162,8 +166,8 @@ function Stop-PostureTokenServer {
     # A service the stop message did not reach (its job still queued, or still importing the module) is left
     # running. It shares its copy of the session with this window, and nothing here refers to the copy after this,
     # so a refusal or Disconnect-PostureSession could no longer clear it: the copy is emptied now, of the refresh
-    # tokens of every sign-in and of the access tokens, and marked ended. The thread then answers its next caller
-    # with an error and ends.
+    # tokens of every sign-in and of the access tokens, and marked ended. The thread sees the mark within about a
+    # second, whether anyone connects or not, and ends; a caller that reaches it first is answered with an error.
     $job = $Server.job
     if ($Server['session'] -is [System.Collections.IDictionary]) { Clear-PostureTokenServiceCopy -Session $Server['session'] -Confirm:$false }
     if (-not $job) { return }
@@ -176,7 +180,8 @@ function Clear-PostureTokenServiceCopy {
     <#
     .SYNOPSIS
         Empties the token service's copy of the session: no refresh token of any sign-in, no access token, and marked
-        ended, so that a service thread still running serves nothing and ends at its next connection.
+        ended, so that a service thread still running serves nothing and ends within about a second, with nobody
+        connecting.
     .DESCRIPTION
         Every change is one write to the synchronized copy (the access tokens are replaced, not cleared in place),
         because the service's thread may be reading the copy at the same moment.

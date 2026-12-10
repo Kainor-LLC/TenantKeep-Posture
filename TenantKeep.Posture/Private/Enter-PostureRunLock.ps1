@@ -8,9 +8,10 @@
 # start time, under processes) and a heartbeat refreshed every minute while the collection runs. A second collection
 # refuses while the lock is live:
 #   - from this machine: the process that took it, or its second process, is running and started no later than the
-#     lock said (a process id the system has since given to another program is not the lock's); when a start time
-#     cannot be read, the heartbeat decides. A lock that names this very process but that this process does not hold
-#     was left by an earlier command in this session, and is not live;
+#     lock said (a process id the system has since given to another program is not the lock's, and a process that
+#     has ended but is still listed until its parent collects it, a zombie on macOS and Linux, is not running); when
+#     a start time cannot be read, the heartbeat decides. A lock that names this very process but that this process
+#     does not hold was left by an earlier command in this session, and is not live;
 #   - from another machine (a shared folder): its heartbeat is less than ten minutes old.
 # A lock that is not live (the process was killed, the machine went away) is taken over with a warning. -Force takes a
 # live one over, with a warning. The lock is removed when the collection ends, whether it finished or failed.
@@ -94,11 +95,39 @@ function Format-PostureRunLockTime {
     return "$($utc.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) UTC"
 }
 
+function Test-PostureProcessZombie {
+    <#
+    .SYNOPSIS
+        Whether a process has ended and is only waiting for its parent to collect it (a zombie, on macOS and Linux).
+        The system still lists it, so Get-Process finds it, but it runs nothing and writes nothing; macOS gives no
+        start time for it. False on Windows, which has no zombies, and whenever the state cannot be read.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [int] $ProcessId)
+
+    if ($IsWindows) { return $false }
+    # Linux: the state is the field after the command name in /proc/<pid>/stat, which ends at the last ')'
+    # (the name may hold one). Z is a zombie, X a process being removed.
+    $stat = "/proc/$ProcessId/stat"
+    if (Test-Path -LiteralPath $stat) {
+        $text = $(try { [System.IO.File]::ReadAllText($stat) } catch { '' })
+        $close = $text.LastIndexOf(')')
+        if ($close -ge 0) { return ($text.Substring($close + 1).TrimStart() -match '^[ZX]') }
+    }
+    # macOS (and a Linux without /proc): ps gives the state letters, a zombie's starting with Z.
+    $ps = Get-Command -Name ps -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $ps) { return $false }
+    $state = $(try { [string](& $ps.Source -o 'stat=' -p "$ProcessId" 2>$null | Select-Object -First 1) } catch { '' })
+    return ($state.Trim() -like 'Z*')
+}
+
 function Test-PostureRunLockProcess {
     <#
     .SYNOPSIS
-        Whether a process the lock names is the one it named: alive, gone, reused (the id now belongs to a process
-        started later) or unknown (its start time cannot be read). With the reason, for the warning.
+        Whether a process the lock names is the one it named: alive, gone (not running, or ended and not yet
+        collected by its parent), reused (the id now belongs to a process started later) or unknown (its start time
+        cannot be read). With the reason, for the warning.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -109,6 +138,9 @@ function Test-PostureRunLockProcess {
 
     $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if (-not $process) { return @{ state = 'gone'; reason = 'that process is no longer running' } }
+    # A run killed a moment ago can still be listed until its parent collects it. It writes nothing any more, and
+    # its last heartbeat is fresh: judged by the heartbeat, its lock would hold for ten minutes after the kill.
+    if (Test-PostureProcessZombie -ProcessId $ProcessId) { return @{ state = 'gone'; reason = 'that process is no longer running' } }
     $started = $(try { ConvertTo-PostureUtcDateTime $StartedUtc } catch { $null })
     # Process start times are read from the system with some rounding: a few seconds either way are the same moment.
     $processStart = $(try { $process.StartTime.ToUniversalTime() } catch { $null })

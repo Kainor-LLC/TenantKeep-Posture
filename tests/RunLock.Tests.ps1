@@ -7,6 +7,7 @@
 BeforeAll {
     $script:Psd1 = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1'
     Import-Module $script:Psd1 -Force
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-runlock-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
@@ -196,6 +197,55 @@ Describe 'The run lock' {
         & $script:LockOf $run | Should -Not -Exist
     }
 
+    It 'does not put the lock back when a beat that stalled past the end of the collection resumes' {
+        # A value whose reading waits for the test: the beat's ConvertTo-Json of the lock stops on it, after the beat
+        # has read the lock's id and before it writes the file, as a write to a file system that does not answer would.
+        if (-not ('TenantKeepTests.StalledValue' -as [type])) {
+            Add-Type -TypeDefinition @'
+namespace TenantKeepTests {
+    public sealed class StalledValue {
+        private readonly System.Threading.ManualResetEvent entered;
+        private readonly System.Threading.ManualResetEvent release;
+        public StalledValue(System.Threading.ManualResetEvent entered, System.Threading.ManualResetEvent release) { this.entered = entered; this.release = release; }
+        public string Value { get { entered.Set(); release.WaitOne(60000); return "stalled"; } }
+    }
+}
+'@
+        }
+        $run = & $script:NewRun 'heartbeat-stalled'
+        $entered = [System.Threading.ManualResetEvent]::new($false)
+        $release = [System.Threading.ManualResetEvent]::new($false)
+        InModuleScope TenantKeep.Posture -Parameters @{ Path = (& $script:LockOf $run); Entered = $entered; Release = $release } {
+            $seconds = $script:PostureRunLockHeartbeatSeconds
+            $script:PostureRunLockHeartbeatSeconds = 1
+            $lock = [hashtable]::Synchronized(@{ id = 'stalled-beat'; pid = $PID; machine = [Environment]::MachineName; heartbeatUtc = [datetime]::UtcNow.ToString('o') })
+            $null = Write-PostureRunLockFile -Path $Path -Lock $lock -NoClobber
+            $lock['stalled'] = [TenantKeepTests.StalledValue]::new($Entered, $Release)
+            $heartbeat = $null
+            try {
+                $heartbeat = Start-PostureRunLockHeartbeat -Path $Path -Lock $lock -Confirm:$false
+                $script:PostureRunLocks[$Path] = @{ id = 'stalled-beat'; depth = 1; heartbeat = $heartbeat; joined = $false; lock = $lock }
+                $Entered.WaitOne(30000) | Should -BeTrue -Because 'the first beat reached the write'
+                # The collection ends while the beat is stalled: the wait for the beat runs out (made instant here),
+                # and the lock is removed.
+                Mock Wait-Job { }
+                Exit-PostureRunLock -Path $Path
+                $Path | Should -Not -Exist
+                [string]$heartbeat.job.State | Should -Be 'Running' -Because 'the beat is still stalled in its write'
+                $null = $Release.Set()
+                $heartbeat.job.Finished.WaitOne(30000) | Should -BeTrue -Because 'the beat ends once its write returns'
+                $Path | Should -Not -Exist -Because 'a beat told to end before its write landed does not put the removed lock back'
+                @(Get-ChildItem -LiteralPath (Split-Path $Path -Parent) -Force -File | Where-Object { $_.Name -like '.tenantkeep-run.lock?*' }) | Should -BeNullOrEmpty
+            }
+            finally {
+                $null = $Release.Set()
+                $script:PostureRunLockHeartbeatSeconds = $seconds
+                $null = $script:PostureRunLocks.Remove($Path)
+                if ($heartbeat -and $heartbeat.job.Finished.WaitOne(30000)) { Microsoft.PowerShell.Core\Remove-Job -Job $heartbeat.job -Force }
+            }
+        }
+    }
+
     It 'leaves a heartbeat that has not ended within the wait, neither stopped nor removed' {
         InModuleScope TenantKeep.Posture {
             # A beat that does not answer the signal: it ends only when the test lets it.
@@ -315,6 +365,50 @@ Describe 'The run lock' {
         $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
         Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
         @($w | Where-Object { "$_" -like "*process $($sleeper.Id)*started*after*" }).Count | Should -Be 1
+    }
+
+    # A run killed a moment ago whose parent has not reaped it yet: the system still lists the process, as a zombie,
+    # with no start time macOS will give (Linux may give one). The heartbeat is fresh because it was beating until
+    # the kill. Resume-PostureRun straight after the crash must take the lock over, not wait ten minutes.
+    It 'takes over at once a lock whose process was killed but not yet reaped (a zombie), though its heartbeat is fresh' -Skip:$IsWindows {
+        $run = & $script:NewRun 'zombie'
+        # sh starts a short sleep in the background and then becomes a long sleep, which never waits for its
+        # child: the short sleep ends and stays a zombie until the long one is killed.
+        $psi = [System.Diagnostics.ProcessStartInfo]::new('/bin/sh')
+        foreach ($a in '-c', 'sleep 0.1 & echo $!; exec sleep 120') { $psi.ArgumentList.Add($a) }
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $parent = [System.Diagnostics.Process]::Start($psi)
+        $script:Holders.Add($parent)
+        $zombie = [int](ConvertTo-PlainText $parent.StandardOutput.ReadLine())
+        $taken = [datetime]::UtcNow.ToString('o')
+        $deadline = [datetime]::UtcNow.AddSeconds(30)
+        while (-not ("$(& ps -o stat= -p $zombie)".Trim() -like 'Z*') -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        "$(& ps -o stat= -p $zombie)".Trim() | Should -BeLike 'Z*' -Because 'the test needs a real zombie'
+        Get-Process -Id $zombie -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty -Because 'the system still lists a zombie'
+        $null = & $script:WriteLock $run @{ pid = $zombie; machine = [Environment]::MachineName; startedUtc = $taken; heartbeatUtc = [datetime]::UtcNow.ToString('o') }
+        try { $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue }
+        finally { $parent.Kill($true); $null = $parent.WaitForExit(10000) }
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like "*process $zombie*no longer running*" }).Count | Should -Be 1
+        & $script:LockOf $run | Should -Not -Exist
+    }
+
+    It 'leaves the heartbeat to decide when a running process''s start time cannot be read' {
+        $run = & $script:NewRun 'start-unreadable'
+        $sleeper = & $script:StartSleeper
+        $sleeperId = $sleeper.Id
+        # A running process the system will not give a start time for (another user's, on some systems).
+        Mock -ModuleName TenantKeep.Posture Get-Process { [pscustomobject]@{ Id = $Id; StartTime = $null } } -ParameterFilter { $Id -eq $sleeperId }
+        # Taken an hour before the sleeper started: read, its start time would say the id was reused, and the lock
+        # would be let go. Unread, only the heartbeat can say, and it is fresh.
+        $null = & $script:WriteLock $run @{ pid = $sleeperId; machine = [Environment]::MachineName; startedUtc = [datetime]::UtcNow.AddHours(-1).ToString('o'); heartbeatUtc = [datetime]::UtcNow.ToString('o') }
+        try {
+            { Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue } | Should -Throw "*process $sleeperId*-Force*"
+            Should -Invoke Get-Process -ModuleName TenantKeep.Posture -ParameterFilter { $Id -eq $sleeperId } -Times 1
+            Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 0 -Exactly
+        }
+        finally { $sleeper.Kill($true); $null = $sleeper.WaitForExit(10000) }
     }
 
     It 'takes over a lock that names this process but that this process does not hold' {

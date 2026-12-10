@@ -259,9 +259,12 @@ BeforeAll {
     $script:ResumeControlB = Join-Path $script:Root 'ctl-b-resume'
     $resumeB = & $script:Start $script:ResumeControlB @('-Mode', 'Resume', '-Folder', $script:RunB)
 
-    foreach ($run in @(@($reference, $refControl, 'The unkilled run'), @($resumeA, $script:ResumeControlA, 'The resume of A'), @($resumeB, $script:ResumeControlB, 'The resume of B'))) {
+    # The resume of A is refused by the run lock if a process of the killed run was still listed when it started:
+    # its failure names them, beside the error resume.json holds.
+    $aliveNote = $(if ($script:AliveA.Count) { " Processes of run A not exited after the kill: $($script:AliveA -join ', ')." } else { ' Both processes of run A had exited after the kill.' })
+    foreach ($run in @(@($reference, $refControl, 'The unkilled run', ''), @($resumeA, $script:ResumeControlA, 'The resume of A', $aliveNote), @($resumeB, $script:ResumeControlB, 'The resume of B', ''))) {
         $exit = & $script:WaitExit $run[0] $run[1]
-        if ($exit -ne 0) { throw "$($run[2]) failed (exit $exit).`n$(& $script:Log $run[1])" }
+        if ($exit -ne 0) { throw "$($run[2]) failed (exit $exit).$($run[3])`n$(& $script:Log $run[1])" }
     }
     $script:ResumedA = Get-Content -Raw -LiteralPath (Join-Path $script:ResumeControlA 'resume.json') | ConvertFrom-Json -AsHashtable
     $script:ResumedB = Get-Content -Raw -LiteralPath (Join-Path $script:ResumeControlB 'resume.json') | ConvertFrom-Json -AsHashtable
