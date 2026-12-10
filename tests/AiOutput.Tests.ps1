@@ -16,7 +16,10 @@ AfterAll { if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -
 Describe 'Output for tools and AI' {
     It 'writes findings.json: explained, summarised, every failing check ranked by severity then reach' {
         $script:Doc.about | Should -Match 'most important first'
-        $script:Doc.schemaVersion | Should -Be 3
+        # 4: generatedUtc, collectedUtc and findings.csv's Checked column became ISO 8601 UTC (M146, M147).
+        $script:Doc.schemaVersion | Should -Be 4
+        # ConvertFrom-Json turns the ISO text into a DateTime, so the file's own text is what is matched.
+        Get-Content -Raw (Join-Path $script:Ev 'findings.json') | Should -Match '"generatedUtc": "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z"'
         $f = @($script:Doc.findings)
         $f.Count | Should -Be @($script:R.Run.results | Where-Object { $_.status -eq 'fail' }).Count
         @($f | ForEach-Object { $_.rank }) | Should -Be @(1..$f.Count)
@@ -101,6 +104,22 @@ Describe 'Output for tools and AI' {
         $own.passedWithReason[0].reason | Should -Match 'reader@contoso\.example'
         $share.passedWithReason[0].reason | Should -Match 'user-\d{3}'
         $share.passedWithReason[0].reason | Should -Not -Match 'contoso'
+    }
+
+    It 'builds the trend against an earlier run whose findings.json is schemaVersion 3, and leaves that file as it was' {
+        # Nothing reads findings.json back: the trend and the score history read the earlier run's checks.json. An
+        # earlier run written before version 4 (dates in the invariant culture's US order) still serves as one.
+        $prev = Join-Path $script:Root 'previous-v3'
+        Copy-Item -LiteralPath $script:Ev -Destination $prev -Recurse
+        $old = Get-Content -Raw (Join-Path $prev 'findings.json') | ConvertFrom-Json -AsHashtable
+        $old.schemaVersion = 3; $old.generatedUtc = '11/20/2026 15:00:00'; $old.collectedUtc = '11/20/2026 14:00:00'
+        $oldText = ConvertTo-Json -InputObject $old -Depth 20
+        Set-Content -LiteralPath (Join-Path $prev 'findings.json') -Value $oldText -NoNewline
+        $out = Join-Path $script:Root 'after-v3'
+        $r = New-PostureReport -Evidence $script:Ev -Previous $prev -Format Markdown -OutputPath $out -PassThru 6>$null
+        $r.Report.trend | Should -Not -BeNullOrEmpty -Because 'the earlier run is read from its checks.json'
+        (Get-Content -Raw (Join-Path $out 'findings.json') | ConvertFrom-Json -AsHashtable).schemaVersion | Should -Be 4
+        Get-Content -Raw (Join-Path $prev 'findings.json') | Should -BeExactly $oldText -Because 'an earlier run is read, never rewritten'
     }
 
     It 'embeds the same findings in report.html and leads report.md with the ranked list' {

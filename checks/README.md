@@ -163,8 +163,12 @@ documentation, is listed here.
   identities to read, since it is not asked for there, and that the first of the two is enough to read it (verify).
 - NET-001 to NET-030: that an add-on licence (Entra Suite, and its step-up for Entra ID P2) is sold only under a part
   number of its own and always carries its service plans, so that a part number TenantKeep does not know is not Entra
-  Suite where no subscription carries those plans (verify). Microsoft's licensing CSV does not list Entra Suite's plans;
-  licensing/bundle-list.json takes them from the announcement.
+  Suite where no subscription carries those plans (verify). Microsoft's licensing CSV of 2026-12-10 confirms part of
+  it: the step-up (Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2) carries exactly Entra_Identity_Governance,
+  Entra_Premium_Internet_Access, Entra_Premium_Private_Access and Verifiable_Credentials_Service_Request, the Internet
+  Access and Private Access plans appear on that step-up and MICROSOFT_365_E7 only, and none of these plans has a _GOV
+  form. It does not list the main Entra Suite part number, so licensing/bundle-list.json still takes that one's plans
+  from the announcement, and it cannot show that no other part number carries them in a cloud the CSV does not cover.
 - NET-002, NET-008, NET-009, NET-013, NET-014: Microsoft's helper Find-ZtProfilesLinkedToPolicy was not read, so the six
   Zero Trust Assessment items it decides (25408, 25409, 25411, 25413, 25415, 27000) rest on a strict reading of it
   (verify). NET-019: that Graph v1.0 leaves out continuousAccessEvaluation, and beta sends it (verify).

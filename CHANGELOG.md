@@ -201,6 +201,10 @@ Every change, entry by entry.
   requirement several projects name says when the others need it for reasons of their own.
 - The JSON block of ai-brief.md is `schemaVersion` 2: it adds the ids under each cause (`noAnswerCauses`) and the
   findings with rows not judged (`notJudged`). Nothing in version 1 changed.
+- findings.json is `schemaVersion` 4: `generatedUtc` and `collectedUtc` are ISO 8601 UTC (`2026-11-20T15:00:00Z`),
+  as findings.csv's "Checked" column is, where version 3 wrote them in US order with no zone. No key was added or
+  removed. A tool of your own that parsed the old form can tell the two apart by the version. An earlier run's
+  findings.json at version 3 is left as it is; the trend reads the earlier run's checks.json.
 - The reasons of CP-017 and CP-007 say what is missing in plain words, where they pointed at internal references, and
   the reasons in the remediation plan for each project's prerequisites name what they are about.
 - When the run plan skipped a collector but some of its files are in the evidence (a partial or hand-made run), the
@@ -239,8 +243,8 @@ Every change, entry by entry.
 - Dates and times written into the support text, the Run Health imports table, findings.json (`generatedUtc`,
   `collectedUtc`), the findings.csv "Checked" column and detail lines are ISO 8601 UTC (`2026-11-20T15:00:00Z`),
   where some came out in US order. `logs/imports.json` records the collection time the same way; a run folder holding
-  the old form still reads. findings.json keeps schemaVersion 3; a tool of your own that parsed the old text form of
-  those two fields needs the ISO form.
+  the old form still reads. findings.json is schemaVersion 4 for it (see Reports and the AI brief); a tool of your
+  own that parsed the old text form of those two fields needs the ISO form.
 
 ### Reliability
 
@@ -295,6 +299,12 @@ Every change, entry by entry.
   were read whole, so PV-001 can now be judged where it had no answer.
 - The sample report shows EM-041 not applicable, as a real tenant does.
 - The Teams module's device code sign-in can work on macOS where the tenant allows it; many tenants block it.
+- Defender for Business servers (part number `Defender_for_Business_servers`) is a licence the report knows, as an
+  add-on that brings none of the licences the checks ask for. Microsoft's licensing list does not name it yet, so a
+  tenant that held it had E3, E5 and the E5 suite names it did not hold marked not known (and Business Premium too,
+  when the tenant did not hold that), and PV-001 and other checks had no answer. A move to a suite in the
+  licence advice neither keeps nor replaces it. Its service plans are as the live tenant returned them (verify). The
+  rest of the licensing data was checked against Microsoft's list of 2026-12-10 and nothing else changed.
 
 ### Collectors, demo and upkeep
 

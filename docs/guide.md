@@ -458,7 +458,7 @@ findings.json at the top of the run is the assessment as one document: a summary
 (severity, then how many objects it affects) with what was found, why it matters, how to fix it, the portal and Learn
 links, the licence it needs and up to 25 affected objects, plus accepted risks, what could not be evaluated, and the
 passing checks that carry a reason (`passedWithReason`: id, title and reason, empty when there are none, such as
-ID-002's heads-up on permanent readers). `schemaVersion` is 3 since each score's coverage was added (`summary.scoreCoverage` and each domain's `coverage`); version 2 added that list and the plan's `requires`, and nothing earlier changed.
+ID-002's heads-up on permanent readers). `schemaVersion` is 4 since `generatedUtc` and `collectedUtc` became ISO 8601 in UTC (`2026-11-20T15:00:00Z`), as findings.csv's Checked column did, where version 3 wrote them in US order with no zone; no key was added or removed. Version 3 added each score's coverage (`summary.scoreCoverage` and each domain's `coverage`), version 2 added that list and the plan's `requires`, and nothing earlier changed.
 Its "about" field explains the shape to whoever reads it. report.md starts with the same ranked list, and report.html
 carries the same JSON, so any of the three can be handed to an AI model.
 

@@ -1,6 +1,6 @@
 {
   "description": "The SKUs the advisor compares, hand-kept. build.ps1 -Task LicensingData turns this list and Microsoft's service plan CSV into bundles.json (name and features per SKU). A SKU missing from the CSV carries its plans here and is marked verify. verify is a note for whoever keeps this data; the report, its page data and findings.json never carry it. requiresBase: the bases a licence is sold on, any one of which will do; a base written as a list needs every SKU in it (Office 365 E3 with Enterprise Mobility + Security E3). The advisor offers an add-on only with one of its bases, held or in the same option, and a suite with requiresBase (the suites without Teams) only as a move for a tenant that already holds one of its bases (verify against Microsoft's prerequisites). The EEA suites without Teams list only the EEA ones as bases, and the worldwide ones only the worldwide ones: the two versions of a suite are one product sold in two regions, so a tenant is never offered the other region's (verify that Microsoft sells each version only in its own region). seatCap: the most users a licence is sold for. Microsoft's 300 is one limit across the Business family of plans together, not 300 on each (Microsoft 365 and Office 365 plan options, read 2026-11-28); the advisor compares it with all the tenant's licensed users, so a cap written on each Business SKU works as the one shared limit. adds: features Microsoft has said a licence includes that its service plan list does not show on that SKU, with the source in addsNote; a held licence brings them like any other of its features. madeOf: the products a suite is made of, as Microsoft describes it (E7 is E5 with Copilot, Entra Suite and Agent 365); the advisor passes over a suite that would bring one of them when the tenant does not hold it and no chosen goal needs it.",
-  "reviewed": "2026-11-28",
+  "reviewed": "2026-12-10",
   "skus": [
     {
       "sku": "O365_BUSINESS_ESSENTIALS",
@@ -373,7 +373,7 @@
         "Entra_Premium_Private_Access",
         "AAD_PREMIUM_P2"
       ],
-      "verify": "Not in Microsoft's CSV as of 2026-11-20; plans from the Entra Suite announcement. Needs Entra ID P1 as a prerequisite."
+      "verify": "Not in Microsoft's CSV as of 2026-11-20, nor in its CSV of 2026-12-10; plans from the Entra Suite announcement. Needs Entra ID P1 as a prerequisite. The CSV of 2026-12-10 lists Entra_Premium_Internet_Access and Entra_Premium_Private_Access on two part numbers only, MICROSOFT_365_E7 and the step-up for Entra ID P2, and no _GOV form of either; it does not show which part number the suite itself is sold under."
     },
     {
       "sku": "Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2",
@@ -389,7 +389,7 @@
         "DEFENDER_PURVIEW_SUITES_FOR_BUSINESS",
         "AAD_PREMIUM_P2"
       ],
-      "verify": "An add-on for tenants that already hold Entra ID P2, as its name says: offered only with a licence that brings P2. The list of those is every licence here whose plans include P2, written 2026-11-23, with the Microsoft 365 E5 suites without Teams added 2026-11-28."
+      "verify": "An add-on for tenants that already hold Entra ID P2, as its name says: offered only with a licence that brings P2. The list of those is every licence here whose plans include P2, written 2026-11-23, with the Microsoft 365 E5 suites without Teams added 2026-11-28. Its plans come from Microsoft's CSV, which on 2026-12-10 lists exactly Entra_Identity_Governance, Entra_Premium_Internet_Access, Entra_Premium_Private_Access and Verifiable_Credentials_Service_Request, with no Entra ID P2 plan and no _GOV form of any."
     },
     {
       "sku": "Microsoft_Intune_Suite",
@@ -404,6 +404,18 @@
       "sku": "MDE_SMB",
       "kind": "addon",
       "seatCap": 300
+    },
+    {
+      "sku": "Defender_for_Business_servers",
+      "kind": "addon",
+      "name": "Microsoft Defender for Business servers",
+      "plans": [
+        "MDE_SMB_CO",
+        "M365_LIGHTHOUSE_PARTNER_PLAN1",
+        "M365_LIGHTHOUSE_CUSTOMER_PLAN1",
+        "Intune_Defender"
+      ],
+      "verify": "Not in Microsoft's CSV of 2026-12-10. Part number, SKU id d26c9494-887c-4de2-96be-37a71243e6f8 and plans as Graph returned them on a live tenant on 2026-12-10. The plans give Defender for Business server onboarding and bring no feature the advisor compares. The name is taken from the part number. MDE_SMB_CO starts with MDE_SMB_, so on a tenant that holds this without Defender for Business the suffix rule leaves Defender for Business not known rather than not held: cautious, and left so."
     },
     {
       "sku": "DEFENDER_ENDPOINT_P1",

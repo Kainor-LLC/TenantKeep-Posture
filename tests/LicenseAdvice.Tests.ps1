@@ -409,6 +409,49 @@ Describe 'Get-PostureLicenseAdvice' {
         $diffs.Count | Should -Be 0 -Because "no case should differ; these did:`n$($diffs -join "`n")"
     }
 
+    # M152 R1-1: Defender for Business servers is an add-on that brings no feature the advisor compares. A move to a
+    # suite neither keeps nor replaces it, and its price is no credit against the move: the advice for Business
+    # Premium with it is the advice for Business Premium alone, in PowerShell, with prices, and in the page.
+    It 'gives Business Premium with Defender for Business servers the advice it gives Business Premium alone' {
+        $goals = @('audit-year', 'phishing-training', 'auto-labels', 'dlp-teams', 'copilot-data')
+        $out = InModuleScope TenantKeep.Posture -Parameters @{ Goals = $goals } {
+            param($Goals)
+            # Made-up numbers. The servers add-on is dear, so a credit for it would make any move the cheapest.
+            $price = @{}; foreach ($b in (Get-PostureLicensingData).bundles) { $price[[string]$b.sku] = $(if ($b.kind -eq 'suite') { [decimal]7919.31 } else { [decimal]6.07 }) }
+            $price['SPB'] = [decimal]22.01; $price['Defender_for_Business_servers'] = [decimal]99991.03
+            $run = {
+                param([string[]] $Sku)
+                $owned = @(Get-PostureOwnedFeature -Sku @($Sku | ForEach-Object { @{ SkuPartNumber = $_ } }))
+                $record = @{}
+                @{
+                    plain  = (Get-PostureLicenseAdvice -Owned $owned -Goal $Goals -Seats 50 -OwnedSku $Sku).advice
+                    priced = (Get-PostureLicenseAdvice -Owned $owned -Goal $Goals -Seats 50 -OwnedSku $Sku -Price $price -Record $record).advice
+                    record = $record
+                    page   = (Get-PostureLicensePageData -Owned $owned -Seats 50 -Goal $Goals -OwnedSku $Sku)
+                }
+            }
+            @{ alone = (& $run @('SPB')); with = (& $run @('SPB', 'Defender_for_Business_servers')) }
+        }
+        $out.with.record['mode'] | Should -Be 'priced' -Because 'every licence in the comparison has a price'
+        $moves = @(@($out.with.plain.recommended) + @($out.with.plain.alternatives) | Where-Object { $_ -and $_['kind'] -eq 'suite' })
+        $moves.Count | Should -BeGreaterThan 0 -Because 'the case must hold a move to a suite for the test to mean anything'
+        foreach ($m in $moves) { @($m['replaces'] | ForEach-Object { $_['name'] }) | Should -Not -Contain 'Microsoft Defender for Business servers' -Because "$($m['title']) does not onboard servers" }
+        foreach ($k in 'plain', 'priced') { & $script:Shape $out.with[$k] | Should -Be (& $script:Shape $out.alone[$k]) -Because "the $k advice is the same with the servers add-on as without it" }
+        $node = Get-Command node -ErrorAction SilentlyContinue
+        if (-not $node) { Set-ItResult -Skipped -Because 'node is not installed'; return }
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-licjs-$([guid]::NewGuid().ToString('n')).json"
+        $js = Join-Path $PSScriptRoot '..' 'templates' 'licensing.js'
+        try {
+            $state = @{ goals = $goals; thirdParty = @{}; seats = 50 }
+            ConvertTo-Json -InputObject @(@{ data = $out.alone.page; state = $state }, @{ data = $out.with.page; state = $state }) -Depth 12 -Compress | Set-Content -LiteralPath $tmp
+            $pages = @(& $node.Source -e "const f=require(process.argv[1]); const d=JSON.parse(require('fs').readFileSync(process.argv[2],'utf8')); for (const x of d) { console.log(JSON.stringify(f(x.data,x.state))); }" $js $tmp | ForEach-Object { , ($_ | ConvertFrom-Json -AsHashtable -Depth 20) })
+        }
+        finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+        $pages.Count | Should -Be 2
+        & $script:Shape $pages[1] | Should -Be (& $script:Shape $pages[0]) -Because 'the page gives the same answer with the servers add-on as without it'
+        & $script:Shape $pages[1] | Should -Be (& $script:Shape $out.with.plain) -Because 'the page and PowerShell agree'
+    }
+
     It 'gives the same answer in the page as in PowerShell on generated tenants without prices' {
         # Made-up tenants from a fixed seed, so a difference found here can be run again and written down as a case
         # above. TKP_ADVICE_SEED and TKP_ADVICE_CASES change the seed and the count for a longer run by hand.

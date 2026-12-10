@@ -110,7 +110,9 @@ function Get-PostureLicenseAdvice {
     $heldBundles = @($data.bundles | Where-Object { [string]$_.sku -in $OwnedSku })
     $heldSuites = @($heldBundles | Where-Object { $_.kind -eq 'suite' -and -not (& $isCompanion $_) })
     $heldCompanions = @($heldBundles | Where-Object { $_.kind -eq 'suite' -and (& $isCompanion $_) })
-    $heldAddons = @($heldBundles | Where-Object { $_.kind -eq 'addon' })
+    # An add-on that brings no feature compared here (Defender for Business servers) is neither kept nor replaced by
+    # a move, and its price is no credit against one: a suite does not take its place. templates/licensing.js agrees.
+    $heldAddons = @($heldBundles | Where-Object { $_.kind -eq 'addon' -and @($_.features).Count -gt 0 })
     $mainSuite = $null
     foreach ($b in $heldSuites) { if ($null -eq $mainSuite -or @($b.features).Count -gt @($mainSuite.features).Count) { $mainSuite = $b } }
     # A suite with requiresBase (the suites without Teams) is a move only for a tenant on one of its bases.

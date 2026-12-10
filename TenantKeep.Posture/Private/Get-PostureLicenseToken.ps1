@@ -310,8 +310,11 @@ function Get-PostureUnshownLicence {
             suite names of suite-tokens.json), while an enabled subscription's part number is one the report does not
             know (Get-PostureKnownSku): an education or government suite carries the same features under a name of
             its own. Not an add-on token (Entra Suite) every licence of which needs a feature whose plan no
-            subscription carries: an add-on is sold under its own part number, never without those plans (verify:
-            bundle-list.json takes Entra Suite's plans from Microsoft's announcement, not its CSV).
+            subscription carries: an add-on is sold under its own part number, never without those plans (verify).
+            Microsoft's licensing CSV of 2026-12-10 lists the step-up for Entra ID P2 with exactly its Governance,
+            Internet Access, Private Access and Verifiable Credentials plans, and the Internet Access and Private
+            Access plans on that step-up and Microsoft 365 E7 only, with no _GOV form. It does not list the main
+            Entra Suite part number, whose plans bundle-list.json takes from Microsoft's announcement.
     .PARAMETER Sku
         The rows of 01-subscribed-skus.json, or Graph's subscribedSkus.
     .PARAMETER Held
@@ -350,10 +353,11 @@ function Get-PostureUnshownLicence {
         # that needs a feature whose service plan no subscription carries, read as the feature tokens above are. A
         # suite (E3, E5, Business Premium and the suite names) stays not known beside a part number the report does not
         # know, as an education or government suite may carry it under a name of its own. An add-on is sold under its
-        # own part number, and never without the plans that make it (verify: bundle-list.json marks Entra Suite's plans
-        # verify). A plan carried under a suffix is not missing: it is in $cannot, so it never counts as lacking. A
-        # feature the licence brings without showing its plan (bundle-list.json, adds) proves nothing, and with no
-        # record of those nothing is ruled out.
+        # own part number, and never without the plans that make it (verify: Microsoft's CSV of 2026-12-10 confirms the
+        # step-up's plans and lists Internet and Private Access on no other add-on, but not the main Entra Suite part
+        # number, whose plans bundle-list.json takes from the announcement). A plan carried under a suffix is not
+        # missing: it is in $cannot, so it never counts as lacking. A feature the licence brings without showing its
+        # plan (bundle-list.json, adds) proves nothing, and with no record of those nothing is ruled out.
         $skusOf = @{}; foreach ($s in @($data.suiteTokens)) { $skusOf[[string]$s.token] = @($s.skus | ForEach-Object { [string]$_ }) }
         $ruledOut = {
             param([string] $Token)
