@@ -58,7 +58,7 @@ function Get-PostureExperienceFact {
         # every row, empty for a kind of setting it does not read. A policy that does not say whom it reaches is
         # unknown there, not every setting.
         $rowsKnown = (Test-PostureRowValue @(& $rows $settings) 'PolicyId', 'SettingDefinitionId') -and (Test-PostureRowPresent @(& $rows $settings) 'Value') -and (Test-PostureRowValue @(& $rows $catalog) 'Id')
-        $reachById = @{}; foreach ($p in & $rows $catalog) { $policyId = [string](& $v $p 'Id'); if ($policyId) { $reachById[$policyId] = Get-PostureIntuneReach -Policy $p } }
+        $reachById = @{}; $policyOf = @{}; foreach ($p in & $rows $catalog) { $policyId = [string](& $v $p 'Id'); if ($policyId) { $reachById[$policyId] = Get-PostureIntuneReach -Policy $p; $policyOf[$policyId] = $p } }
         $listed = { param($Row) $policyId = [string](& $v $Row 'PolicyId'); [bool]($policyId -and $reachById.ContainsKey($policyId)) }
         $rowReach = { param($Row) if (& $listed $Row) { $reachById[[string](& $v $Row 'PolicyId')] } else { 'unknown' } }
         $signInPattern = 'onedrivengsc_silentaccountconfig$'; $folderPattern = 'onedrivengsc_(kfmsilentoptin|kfmoptinnowizard)$'; $edgePattern = 'microsoft_edge.*_browsersignin$'
@@ -93,7 +93,7 @@ function Get-PostureExperienceFact {
             foreach ($policyId in @($unsure | Where-Object { & $listed $_ } | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)) {
                 $mine = @($unsure | Where-Object { [string](& $v $_ 'PolicyId') -eq $policyId })
                 $policyName = @($mine | ForEach-Object { [string](& $v $_ 'PolicyName') } | Where-Object { $_ } | Select-Object -First 1)
-                $sources.Add(@{ name = $(if ($policyName.Count) { $policyName[0] } else { $policyId }); kind = 'policy'; results = @(foreach ($case in 'Credit', 'Penalty') { & $judge $case $mine }) })
+                $sources.Add(@{ name = $(if ($policyName.Count) { $policyName[0] } else { $policyId }); kind = 'policy'; causes = @(Get-PostureIntuneReachCause -Policy $policyOf[$policyId]); results = @(foreach ($case in 'Credit', 'Penalty') { & $judge $case $mine }) })
             }
             foreach ($row in @($unsure | Where-Object { -not (& $listed $_) })) {
                 $sources.Add(@{ name = [string](& $v $row 'PolicyId'); kind = 'rows'; count = 1; results = @(foreach ($case in 'Credit', 'Penalty') { & $judge $case @($row) }) })

@@ -1751,7 +1751,7 @@ function Get-PostureEndpointFact {
         $sources = [System.Collections.Generic.List[object]]::new()
         foreach ($key in @($unknownPolicies | ForEach-Object { & $sourceOf $_ } | Select-Object -Unique)) {
             $mine = @($unknownPolicies | Where-Object { (& $sourceOf $_) -eq $key })
-            $sources.Add(@{ key = $key; kind = 'policy'; name = (@($mine | ForEach-Object { & $unknownName $_ }) -join ', '); count = $mine.Count })
+            $sources.Add(@{ key = $key; kind = 'policy'; name = (@($mine | ForEach-Object { & $unknownName $_ }) -join ', '); count = $mine.Count; causes = @($mine | ForEach-Object { Get-PostureIntuneReachCause -Policy $_ } | Sort-Object -Unique) })
         }
         if ($strayRows.Count -gt 0) { $sources.Add(@{ key = ':rows'; kind = 'rows'; name = ''; count = $strayRows.Count }) }
         $bothWays = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case -DeviceState $carried })
@@ -1777,10 +1777,13 @@ function Get-PostureEndpointFact {
             checks    = $catalogIds
         }
         if ($sources.Count -le 8) { $alternatives.sources = @($sources); $alternatives.describe = { param([object[]] $Sources) Get-PostureUnknownReachText -Sources $Sources } }
+        # Why, and what the person can do: collect Intune again only where that can change the answer
+        # (Get-PostureUnknownReachText).
+        $next = (@($said.why, $said.next) | Where-Object { $_ }) -join ' '
         $said = $said.said
         if ($creditedPolicies -eq 0 -or ($null -ne $settings -and $creditedRows -eq 0)) {
             foreach ($id in $catalogIds) {
-                $partial[$id] = @{ note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."; noAnswer = "No answer: $said, and no other policy or setting is known to reach anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."; cause = 'unknownReach' }
+                $partial[$id] = @{ note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."; noAnswer = "No answer: $said, and no other policy or setting is known to reach anybody. $next"; cause = 'unknownReach' }
             }
         }
     }

@@ -50,3 +50,46 @@ function Get-PostureIntuneReach {
     # No kind that reaches. From the targets alone that is nobody; counted, the count and the targets disagree.
     $(if ($TargetsOnly) { 'none' } else { 'unknown' })
 }
+
+function Get-PostureIntuneReachCause {
+    <#
+    .SYNOPSIS
+        Why Get-PostureIntuneReach answers unknown for a row: notReturned, older, noCount, disagree or unknownKind, and
+        an empty string when it does not.
+    .DESCRIPTION
+        Read the same way as Get-PostureIntuneReach (without -TargetsOnly), from the collector's own rules
+        (Invoke-PostureIntuneCollection, $reaching and $targetsOf):
+          notReturned  no count and no kinds of targets: Graph did not return the assignments, and the collector left
+                       both out;
+          older        a count and no Targets at all: a collection made before the collector wrote the kinds of targets;
+          noCount      no count beside targets of kinds the collector knows, or a count that is not a number;
+          disagree     a count above 0 beside targets that reach nobody (none, or excluded groups alone), or a
+                       count with Targets there and empty of a value;
+          unknownKind  a target of a kind the collector does not know, with no count beside it (the collector counts
+                       such an assignment for nobody) or beside a Configuration Manager collection.
+        A new collection can change the first four: the assignments are read again, and noCount and disagree are rows
+        this version of the collector does not write. It reads an unknownKind target the same way again, so only the
+        policy's assignments in Intune say whom it reaches.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowNull()] [object] $Policy
+    )
+
+    $ErrorActionPreference = 'Stop'
+    if ($null -eq $Policy) { return 'notReturned' }
+    if ((Get-PostureIntuneReach -Policy $Policy) -ne 'unknown') { return '' }
+    $hasTargets = Test-PostureRowValue @($Policy) 'Targets'
+    $kinds = $(if ($hasTargets) { @(@(Get-PostureValue $Policy 'Targets') | Where-Object { $_ } | ForEach-Object { ([string]$_) -replace '\+filter$', '' }) } else { @() })
+    $strange = @($kinds | Where-Object { $_ -notin 'group', 'allUsers', 'allDevices', 'groupExcluded', 'configurationManagerCollection' }).Count -gt 0
+    if (-not (Test-PostureRowValue @($Policy) 'Assignments')) {
+        if (-not $hasTargets) { return 'notReturned' }
+        return $(if ($strange) { 'unknownKind' } else { 'noCount' })
+    }
+    $n = 0
+    if (-not [int]::TryParse([string](Get-PostureValue $Policy 'Assignments'), [ref]$n) -or $n -lt 0) { return 'noCount' }
+    if (-not (Test-PostureValuePresent $Policy 'Targets')) { return 'older' }
+    if (-not $hasTargets) { return 'disagree' }
+    $(if ($strange) { 'unknownKind' } else { 'disagree' })
+}

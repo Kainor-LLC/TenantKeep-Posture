@@ -142,6 +142,46 @@ Describe 'Enrollment restrictions (DEV-009, DEV-016)' {
         $r.reason | Should -Match 'Collect Intune again'
     }
 
+    It 'names a target of a kind the collector does not know, not missing assignments, on a fresh row with no count' {
+        # The collector leaves Assignments out when every assignment's target is of a kind it does not know, and still
+        # writes Targets: whom it is assigned to is said, and collecting again reads the same targets.
+        $row = & $script:Single 'windows' @{ DisplayName = 'Loose'; Targets = @('unknown'); windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }; $row.Remove('Assignments')
+        $r = & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @((& $script:Default @{ windowsPersonalBlocked = $true }), $row) }
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'Loose is assigned to a target of a kind the collector does not know'
+        $r.reason | Should -Not -Match 'does not say whom it is assigned to'
+        $r.reason | Should -Not -Match 'Collect Intune again' -Because 'a new collection reads the same targets'
+    }
+
+    It 'says the count and the targets disagree, not an unknown kind, when that is the cause (<What>)' -ForEach @(
+        @{ What = 'a count that is no number'; Assignments = 'several'; Targets = @('group'); Says = 'does not give its count of assignments as a number' }
+        @{ What = 'a count beside excluded groups only'; Assignments = 1; Targets = @('groupExcluded'); Says = 'has a count of assignments that its targets do not bear out' }
+        @{ What = 'a count beside no targets'; Assignments = 2; Targets = @(); Says = 'has a count of assignments that its targets do not bear out' }
+    ) {
+        $row = & $script:Single 'windows' @{ DisplayName = 'Loose'; Assignments = $Assignments; Targets = $Targets; windowsPersonalBlocked = $false; windowsPlatformBlocked = $false }
+        $r = & $script:Judge 'DEV-009' 'devices' @{ '09-intune-enrollment-restrictions' = @((& $script:Default @{ windowsPersonalBlocked = $true }), $row) }
+        $r.status | Should -Be 'notEvaluated' -Because $What
+        $r.reason | Should -Match "Loose $Says"
+        $r.reason | Should -Not -Match 'kind' -Because 'every target is of a kind the collector knows'
+        # This version of the collector writes no such row, so it comes from another collection.
+        $r.reason | Should -Match 'Collect Intune again'
+    }
+
+    It 'fails on a closed restriction aimed at collections alone that does not say its priority, beside an open default' {
+        # It earns no credit whatever its priority, so its priority cannot change the answer.
+        $phones = @{ iosPersonalBlocked = $true; macOSPersonalBlocked = $true; androidPersonalBlocked = $true; androidForWorkPersonalBlocked = $true }
+        $phonesOpen = $phones.Clone(); $phonesOpen.iosPersonalBlocked = $false
+        foreach ($case in @(@{ Id = 'DEV-009'; On = 'windows'; Open = (& $script:Default) }, @{ Id = 'DEV-016'; On = 'ios'; Open = (& $script:Default $phonesOpen) })) {
+            $cm = & $script:Single $case.On @{ DisplayName = 'Collections'; Priority = $null; Targets = @('configurationManagerCollection'); "$($case.On)PersonalBlocked" = $true; "$($case.On)PlatformBlocked" = $false }
+            $r = & $script:Judge $case.Id 'devices' @{ '09-intune-enrollment-restrictions' = @($case.Open, $cm) }
+            $r.status | Should -Be 'fail' -Because "$($case.Id): $($r.reason)"
+            # An opening aimed at collections alone still counts, so where it stands in the order still matters.
+            $shut = $(if ($case.Id -eq 'DEV-009') { & $script:Default @{ windowsPersonalBlocked = $true } } else { & $script:Default $phones })
+            $cm["$($case.On)PersonalBlocked"] = $false
+            (& $script:Judge $case.Id 'devices' @{ '09-intune-enrollment-restrictions' = @($shut, $cm) }).status | Should -Be 'notEvaluated' -Because $case.Id
+        }
+    }
+
     It 'does the same for phones (DEV-016)' {
         $base = @{ iosPersonalBlocked = $true; macOSPersonalBlocked = $true; androidPersonalBlocked = $true }
         $work = { param([bool] $Blocked, [string[]] $To) & $script:Single 'androidForWork' @{ DisplayName = 'Work profile'; Targets = $To; androidForWorkPersonalBlocked = $Blocked; androidForWorkPlatformBlocked = $false } }
@@ -445,6 +485,87 @@ Describe 'Secure Score mappings' {
         foreach ($action in 'mdo_targeteduserprotectionaction', 'mdo_targeteddomainprotectionaction') {
             $doc = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'checks' 'email.json') | ConvertFrom-Json -AsHashtable
             @($doc.checks | Where-Object { $_['references'] -and $_['references']['secureScore'] -contains $action } | ForEach-Object { $_['id'] }) | Should -Be @('EM-036')
+        }
+    }
+}
+
+# A settings catalog policy whose reach is not known gives a reason that says to collect Intune again only where a new
+# collection can change the answer: a row from an older collection, assignments Graph did not return, or a row this
+# version of the collector does not write. A target of a kind the collector does not know is read the same way again,
+# so the reason sends the person to the policy's assignments in Intune.
+Describe 'What the reason says to do about a policy whose reach is not known' {
+    BeforeAll {
+        # A settings catalog policy of a template family: Assignments left out when $null, Targets when 'gone'.
+        $script:Fam = {
+            param([string] $Id, [string] $Family, $Assignments = 1, $Targets = @('group'), [string] $Template = '')
+            $row = [ordered]@{ Id = $Id; Name = "Policy $Id"; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = $Family; TemplateDisplayName = $Template }
+            if ($null -ne $Assignments) { $row.Assignments = $Assignments }
+            if (-not ($Targets -is [string] -and $Targets -eq 'gone')) { $row.Targets = @($Targets) }
+            $row
+        }
+        # DEV-010 with every family assigned to a group but the firewall, whose row is as given.
+        $script:Dev010 = {
+            param($Assignments, $Targets)
+            $catalog = @(
+                (& $script:Fam 'av' 'endpointSecurityAntivirus'), (& $script:Fam 'disk' 'endpointSecurityDiskEncryption'), (& $script:Fam 'asr' 'endpointSecurityAttackSurfaceReduction')
+                (& $script:Fam 'edr' 'endpointSecurityEndpointDetectionAndResponse'), (& $script:Fam 'fw' 'endpointSecurityFirewall' $Assignments $Targets)
+            )
+            & $script:Judge 'DEV-010' 'devices' @{ '09-intune-config-profiles-settings-catalog' = $catalog; '09-intune-policy-settings' = @() }
+        }
+        # EP-005 with its one antivirus policy as given, setting everything the check asks for.
+        $script:Ep005 = {
+            param($Assignments, $Targets)
+            $pick = { param([string] $Setting, [string] $Suffix) @{ PolicyId = 'all'; PolicyName = 'Policy all'; Platforms = 'windows10'; SettingDefinitionId = "device_vendor_msft_policy_config_defender_$Setting"; Value = "device_vendor_msft_policy_config_defender_$($Setting)_$Suffix" } }
+            $rows = @((& $pick 'allowrealtimemonitoring' '1'), (& $pick 'allowcloudprotection' '1'), (& $pick 'puaprotection' '1'), (& $pick 'submitsamplesconsent' '1'), (& $pick 'schedulescanday' '0'))
+            $catalog = @(, (& $script:Fam 'all' 'endpointSecurityAntivirus' $Assignments $Targets 'Microsoft Defender Antivirus'))
+            & $script:Judge 'EP-005' 'endpoint' @{ '09-intune-config-profiles-settings-catalog' = $catalog; '09-intune-policy-settings' = $rows } '{ "version": 1, "licenses": ["E5", "MDE2", "MDO2", "Intune"], "platforms": ["windows"] }'
+        }
+        $script:Cases = @{
+            unknownKind = @{ Assignments = 1; Targets = @('configurationManagerCollection', 'unknown') }
+            unknownOnly = @{ Assignments = $null; Targets = @('unknown') }
+            notReturned = @{ Assignments = $null; Targets = 'gone' }
+            older       = @{ Assignments = 1; Targets = 'gone' }
+            disagree    = @{ Assignments = 1; Targets = @('groupExcluded') }
+        }
+    }
+
+    It 'sends the person to the policy in Intune, not to a new collection, for a target of a kind the collector does not know (<Case>, <Check>)' -ForEach @(
+        @{ Case = 'unknownKind'; Check = 'DEV-010' }, @{ Case = 'unknownOnly'; Check = 'DEV-010' }, @{ Case = 'unknownKind'; Check = 'EP-005' }, @{ Case = 'unknownOnly'; Check = 'EP-005' }
+    ) {
+        $c = $script:Cases[$Case]
+        $r = & $(if ($Check -eq 'DEV-010') { $script:Dev010 } else { $script:Ep005 }) $c.Assignments $c.Targets
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'assigned to a target of a kind the collector does not know'
+        $r.reason | Should -Match 'assignments in Intune'
+        $r.reason | Should -Not -Match 'Collect Intune again' -Because 'a new collection reads the same targets'
+        $r.cause | Should -Be 'unknownReach'
+    }
+
+    It 'says to collect Intune again where a new collection can change the answer (<Case>, <Check>)' -ForEach @(
+        @{ Case = 'notReturned'; Check = 'DEV-010'; Says = 'Graph did not return the assignments of' }
+        @{ Case = 'older'; Check = 'DEV-010'; Says = 'older collection' }
+        @{ Case = 'disagree'; Check = 'DEV-010'; Says = 'count of assignments that its targets do not bear out' }
+        @{ Case = 'notReturned'; Check = 'EP-005'; Says = 'Graph did not return the assignments of' }
+        @{ Case = 'older'; Check = 'EP-005'; Says = 'older collection' }
+    ) {
+        $c = $script:Cases[$Case]
+        $r = & $(if ($Check -eq 'DEV-010') { $script:Dev010 } else { $script:Ep005 }) $c.Assignments $c.Targets
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match $Says
+        $r.reason | Should -Match 'Collect Intune again'
+        $r.cause | Should -Be 'unknownReach'
+    }
+
+    It 'says to collect again when any source can change, and for sources that carry no cause, as before' {
+        InModuleScope TenantKeep.Posture {
+            $kind = @{ name = 'A'; kind = 'policy'; causes = @('unknownKind') }
+            (Get-PostureUnknownReachText -Sources @(, $kind)).reason | Should -Not -Match 'Collect Intune again'
+            (Get-PostureUnknownReachText -Sources @($kind, @{ name = 'B'; kind = 'policy'; causes = @('notReturned') })).reason | Should -Match 'Collect Intune again'
+            (Get-PostureUnknownReachText -Sources @($kind, @{ name = 'r'; kind = 'rows'; count = 1 })).reason | Should -Match 'Collect Intune again' -Because 'rows that name no policy in the list come from lists read apart'
+            (Get-PostureUnknownReachText -Sources @(, @{ name = 'C'; kind = 'policy' })).reason | Should -Match 'Collect Intune again' -Because 'the cause is not known'
+            $two = Get-PostureUnknownReachText -Sources @($kind, @{ name = 'D'; kind = 'policy'; causes = @('unknownKind') })
+            $two.reason | Should -Match 'A and D are assigned to a target of a kind'
+            $two.reason | Should -Match "Check each policy's assignments in Intune"
         }
     }
 }
