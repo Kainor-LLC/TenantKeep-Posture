@@ -519,6 +519,39 @@ function Invoke-PostureIntuneCollection {
         }
         & $save @($flat) '09-intune-app-protection-device-conditions' $true
     } | Out-Null
+    # The PIN, data protection and conditional launch settings of each iOS and Android policy (EP-058 to EP-060 and
+    # EP-062 to EP-064, Maester MT.1238 to MT.1242 and MT.1244 to MT.1250), and in a read of its own the device threat
+    # level (EP-061, EP-065), so that Intune refusing one of these properties takes only the answers that rest on it.
+    # Each platform is asked only for the properties its type has: asking for another type's is refused. Every row has
+    # every column, so the CSV has them all; a setting Graph did not send, another platform's among them, is left out
+    # of the JSON row, and one sent as null stays null, Microsoft's Not configured. Not yet seen from a live tenant
+    # (verify that beta takes every one of them in $select).
+    # Each address is written out whole so that upkeep/graph-inventory.json can list it (build.ps1 -Task GraphInventory).
+    # $mamRows turns what the two platforms returned into rows with every column.
+    $mamRows = {
+        param([hashtable] $Read, [string[]] $Columns)
+        foreach ($platform in 'ios', 'android') {
+            foreach ($p in @($Read[$platform] | Where-Object { $_ })) {
+                $row = [ordered]@{ Id = (& $given $p 'id'); DisplayName = (& $given $p 'displayName'); Platform = $platform; IsAssigned = (& $given $p 'isAssigned') }
+                foreach ($property in $Columns) { $row[$property.Substring(0, 1).ToUpperInvariant() + $property.Substring(1)] = & $given $p $property }
+                $row
+            }
+        }
+    }
+    Invoke-PostureStep -Label 'App protection settings' -Folder $Folder -Script {
+        $read = @{
+            ios     = & $get 'deviceAppManagement/iosManagedAppProtections?$select=id,displayName,isAssigned,pinRequired,simplePinBlocked,minimumPinLength,maximumPinRetries,allowedOutboundDataTransferDestinations,allowedOutboundClipboardSharingLevel,saveAsBlocked,dataBackupBlocked,minimumRequiredOsVersion,minimumRequiredAppVersion,periodOfflineBeforeAccessCheck,periodOfflineBeforeWipeIsEnforced,appDataEncryptionType' 'beta'
+            android = & $get 'deviceAppManagement/androidManagedAppProtections?$select=id,displayName,isAssigned,pinRequired,simplePinBlocked,minimumPinLength,maximumPinRetries,allowedOutboundDataTransferDestinations,allowedOutboundClipboardSharingLevel,saveAsBlocked,dataBackupBlocked,minimumRequiredOsVersion,minimumRequiredAppVersion,periodOfflineBeforeAccessCheck,periodOfflineBeforeWipeIsEnforced,encryptAppData,disableAppEncryptionIfDeviceEncryptionIsEnabled,screenCaptureBlocked' 'beta'
+        }
+        & $save @(& $mamRows $read @('pinRequired', 'simplePinBlocked', 'minimumPinLength', 'maximumPinRetries', 'allowedOutboundDataTransferDestinations', 'allowedOutboundClipboardSharingLevel', 'saveAsBlocked', 'dataBackupBlocked', 'minimumRequiredOsVersion', 'minimumRequiredAppVersion', 'periodOfflineBeforeAccessCheck', 'periodOfflineBeforeWipeIsEnforced', 'appDataEncryptionType', 'encryptAppData', 'disableAppEncryptionIfDeviceEncryptionIsEnabled', 'screenCaptureBlocked')) '09-intune-app-protection-settings' $true
+    } | Out-Null
+    Invoke-PostureStep -Label 'App protection threat level' -Folder $Folder -Script {
+        $read = @{
+            ios     = & $get 'deviceAppManagement/iosManagedAppProtections?$select=id,displayName,isAssigned,maximumAllowedDeviceThreatLevel,mobileThreatDefenseRemediationAction' 'beta'
+            android = & $get 'deviceAppManagement/androidManagedAppProtections?$select=id,displayName,isAssigned,maximumAllowedDeviceThreatLevel,mobileThreatDefenseRemediationAction' 'beta'
+        }
+        & $save @(& $mamRows $read @('maximumAllowedDeviceThreatLevel', 'mobileThreatDefenseRemediationAction')) '09-intune-app-protection-threat' $true
+    } | Out-Null
 
     Invoke-PostureStep -Label 'Feature update profiles' -Folder $Folder -Script {
         $rows = & $get 'deviceManagement/windowsFeatureUpdateProfiles?$expand=assignments' 'beta'
@@ -528,8 +561,10 @@ function Invoke-PostureIntuneCollection {
     Invoke-PostureStep -Label 'MDE connector' -Folder $Folder -Script {
         # The Defender for Endpoint connector state lives on the mobileThreatDefenseConnectors collection as the Microsoft Defender partner. (verify) partner identification
         # DaysSinceLastHeartbeat is worked out now, against the time of this read, as for the certificate connectors.
+        # Ios- and AndroidMobileApplicationManagementEnabled say whether the partner's data is used by app protection
+        # policies (EP-061, EP-065), where IosEnabled and AndroidEnabled are for compliance (Graph beta).
         $rows = & $get 'deviceManagement/mobileThreatDefenseConnectors' 'beta'
-        & $save @($rows | ForEach-Object { $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastHeartbeatDateTime'); [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); DaysSinceLastHeartbeat = $(if ($heard) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled') } }) '09-intune-mde-connector' $true
+        & $save @($rows | ForEach-Object { $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastHeartbeatDateTime'); [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); DaysSinceLastHeartbeat = $(if ($heard) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled'); IosMobileApplicationManagementEnabled = (& $given $_ 'iosMobileApplicationManagementEnabled'); AndroidMobileApplicationManagementEnabled = (& $given $_ 'androidMobileApplicationManagementEnabled') } }) '09-intune-mde-connector' $true
     } | Out-Null
 
     # Who can do what in Intune itself, beside the Entra roles: role assignments with their scope, the scope tags,

@@ -1,0 +1,16 @@
+{
+  "item": "MT.1241",
+  "breaks": "The only iOS app protection policy sets no minimum app version.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-settings.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "MinimumRequiredAppVersion"
+      ],
+      "set": null
+    }
+  ]
+}

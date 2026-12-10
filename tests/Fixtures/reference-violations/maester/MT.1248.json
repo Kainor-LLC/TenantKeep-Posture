@@ -1,0 +1,16 @@
+{
+  "item": "MT.1248",
+  "breaks": "The only Android app protection policy wipes only after 180 days offline.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-settings.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "PeriodOfflineBeforeWipeIsEnforced"
+      ],
+      "set": "P180D"
+    }
+  ]
+}

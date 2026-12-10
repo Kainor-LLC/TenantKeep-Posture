@@ -2740,6 +2740,411 @@
       "attack": [
         "T1003.001"
       ]
+    },
+    {
+      "id": "EP-058",
+      "domain": "endpoint",
+      "title": "iOS work apps ask for a strong PIN",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-settings.json"
+      ],
+      "pass": "facts.appProtectionPinIos",
+      "affected": "facts.appProtectionPinIosLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the iOS policy that people are assigned.",
+        "Under Access requirements, set PIN for access to Require, Simple PIN to Block, and Select minimum PIN length to 6 or more.",
+        "Under Conditional launch, App conditions, set Max PIN attempts to 5 or fewer."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People choose a PIN of six digits or more for the work apps, and a simple one such as 1234 is refused."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-ios",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "On a personal phone the app PIN is the one lock the organization controls in front of its mail, files and chats. A short PIN, a simple one such as 1234, or unlimited tries can be guessed by whoever holds the phone. One assigned policy for iOS needs to require the PIN, block simple PINs, ask for at least six digits and allow five tries at most. A minimum length or a limit on tries counts only where the same policy requires the PIN: Intune keeps those values when the PIN is off.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "PR.AA-03"
+      },
+      "references": {
+        "maester": [
+          "MT.1238"
+        ]
+      },
+      "noAttack": "What it stops is someone guessing the PIN of a phone in their hand. No technique in the pinned ATT&CK release, which is Enterprise and leaves phones to the Mobile matrix, is about that."
+    },
+    {
+      "id": "EP-059",
+      "domain": "endpoint",
+      "title": "iOS work apps keep organization data in managed apps, encrypted",
+      "severityDefault": "High",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-settings.json"
+      ],
+      "pass": "facts.appProtectionDataIos",
+      "affected": "facts.appProtectionDataIosLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the iOS policy that people are assigned.",
+        "Under Data protection, set Backup org data to Block, Send org data to other apps to Policy managed apps or None, Save copies of org data to Block, and Restrict cut, copy, and paste between other apps to Policy managed apps or Policy managed apps with paste in.",
+        "Set Encrypt org data to Require."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People cannot paste work text into personal apps, save work files to personal storage or back them up to iCloud."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-ios",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "Open in, copy and paste, Save As and backups are the ways work data leaves a managed app for a personal app, or for a backup the organization does not hold. Encryption keeps the data unreadable while the phone is locked. One assigned policy for iOS needs to send organization data only to managed apps or nowhere, limit cut, copy and paste to managed apps, block Save As and backups, and encrypt the data whenever the device is locked. Encryption that lasts only until the first unlock after a restart is not enough: the data stays readable from then on.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "PR.DS-01"
+      },
+      "references": {
+        "maester": [
+          "MT.1239",
+          "MT.1240"
+        ]
+      },
+      "noAttack": "What it stops happens on the phone itself, to the work data inside a managed app. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
+    },
+    {
+      "id": "EP-060",
+      "domain": "endpoint",
+      "title": "iOS work apps set minimum versions and limit offline access",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-settings.json"
+      ],
+      "pass": "facts.appProtectionLaunchIos",
+      "affected": "facts.appProtectionLaunchIosLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the iOS policy that people are assigned.",
+        "Under Conditional launch, Device conditions, add Min OS version with the action Block access.",
+        "Under App conditions, add Min app version with the action Block access, and set Offline grace period to Block access after 720 minutes or less and to Wipe data after 90 days or less."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People on an old operating system or an old app version are asked to update before they reach work data, and an app left offline for 12 hours asks them to sign in again."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-ios",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "A minimum operating system version keeps work data off phones that no longer get security fixes, and a minimum app version keeps it out of old app builds. The offline periods decide how long an app goes on showing work data without checking in with Intune, which is how long a lost phone or a person who has left keeps it. One assigned policy for iOS needs to set both minimum versions, check access again after 12 hours offline at most, and wipe the work data after 90 days offline at most.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "PR.PS-02"
+      },
+      "references": {
+        "maester": [
+          "MT.1241",
+          "MT.1242"
+        ]
+      },
+      "noAttack": "What it stops happens on the phone itself, to the work data inside a managed app. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
+    },
+    {
+      "id": "EP-061",
+      "domain": "endpoint",
+      "title": "iOS work apps act on the device threat level",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-threat.json",
+        "09-intune-mde-connector.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-mde-connector.json"
+      ],
+      "pass": "facts.appProtectionThreatIos && facts.mtdConnectorIos",
+      "affected": "facts.appProtectionThreatIosLacking",
+      "remediation": [
+        "Connect a mobile threat defense service to Intune, such as Microsoft Defender for Endpoint, under Tenant administration, Connectors and tokens, Mobile Threat Defense, and under App protection policy evaluation turn on its use for iOS.",
+        "In Intune, Apps, App protection policies, open the iOS policy that people are assigned.",
+        "Under Conditional launch, Device conditions, add Max allowed device threat level with the value Low or Secured and the action Block access, or Wipe data."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People whose phone has a threat above Low lose the work apps until it is removed, and may be asked to install the threat defense app."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/protect/mtd-app-protection-policy",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "A mobile threat defense service, such as Microsoft Defender for Endpoint on the phone, tells Intune when a phone carries malware, a malicious profile or a network attack. The app protection policy decides what that means for work data. One assigned policy for iOS needs to allow a threat level of Low at most, or Secured, and block access or wipe the data above it; Medium lets a phone with a known threat go on reading the data. The setting acts on nothing without a service to report the level, so the check also needs a mobile threat defense connector in Intune that is in use and whose data app protection uses on iOS. A connector used only for compliance does not count. Where the connectors were not read, or do not say this, a policy that holds the bar has no answer; one that falls short still fails.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "DE.CM-09"
+      },
+      "references": {
+        "maester": [
+          "MT.1243"
+        ]
+      },
+      "noAttack": "What it stops happens on the phone itself, to the work data inside a managed app. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
+    },
+    {
+      "id": "EP-062",
+      "domain": "endpoint",
+      "title": "Android work apps ask for a strong PIN",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-settings.json"
+      ],
+      "pass": "facts.appProtectionPinAndroid",
+      "affected": "facts.appProtectionPinAndroidLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the Android policy that people are assigned.",
+        "Under Access requirements, set PIN for access to Require, Simple PIN to Block, and Select minimum PIN length to 6 or more.",
+        "Under Conditional launch, App conditions, set Max PIN attempts to 5 or fewer."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People choose a PIN of six digits or more for the work apps, and a simple one such as 1234 is refused."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-android",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "On a personal phone the app PIN is the one lock the organization controls in front of its mail, files and chats. A short PIN, a simple one such as 1234, or unlimited tries can be guessed by whoever holds the phone. One assigned policy for Android needs to require the PIN, block simple PINs, ask for at least six digits and allow five tries at most. A minimum length or a limit on tries counts only where the same policy requires the PIN: Intune keeps those values when the PIN is off.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "PR.AA-03"
+      },
+      "references": {
+        "maester": [
+          "MT.1244"
+        ]
+      },
+      "noAttack": "What it stops is someone guessing the PIN of a phone in their hand. No technique in the pinned ATT&CK release, which is Enterprise and leaves phones to the Mobile matrix, is about that."
+    },
+    {
+      "id": "EP-063",
+      "domain": "endpoint",
+      "title": "Android work apps keep organization data in managed apps, encrypted and out of screenshots",
+      "severityDefault": "High",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-settings.json"
+      ],
+      "pass": "facts.appProtectionDataAndroid",
+      "affected": "facts.appProtectionDataAndroidLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the Android policy that people are assigned.",
+        "Under Data protection, set Backup org data to Block, Send org data to other apps to Policy managed apps or None, Save copies of org data to Block, and Restrict cut, copy, and paste between other apps to Policy managed apps or Policy managed apps with paste in.",
+        "Set Encrypt org data and Encrypt org data on enrolled devices to Require, and Screen capture and Google Assistant to Block."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People cannot paste work text into personal apps, save work files to personal storage, back them up or take screenshots of the work apps."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-android",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "Open in, copy and paste, Save As, backups and screenshots are the ways work data leaves a managed app for a personal app, or for a backup the organization does not hold. Encryption keeps the data unreadable outside the app. One assigned policy for Android needs to send organization data only to managed apps or nowhere, limit cut, copy and paste to managed apps, block Save As, backups and screen capture, and encrypt the data, also on a device that is encrypted itself.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "PR.DS-01"
+      },
+      "references": {
+        "maester": [
+          "MT.1245",
+          "MT.1246",
+          "MT.1250"
+        ]
+      },
+      "noAttack": "What it stops happens on the phone itself, to the work data inside a managed app. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
+    },
+    {
+      "id": "EP-064",
+      "domain": "endpoint",
+      "title": "Android work apps set minimum versions and limit offline access",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-settings.json"
+      ],
+      "pass": "facts.appProtectionLaunchAndroid",
+      "affected": "facts.appProtectionLaunchAndroidLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the Android policy that people are assigned.",
+        "Under Conditional launch, Device conditions, add Min OS version with the action Block access.",
+        "Under App conditions, add Min app version with the action Block access, and set Offline grace period to Block access after 720 minutes or less and to Wipe data after 90 days or less."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People on an old operating system or an old app version are asked to update before they reach work data, and an app left offline for 12 hours asks them to sign in again."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-android",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "A minimum operating system version keeps work data off phones that no longer get security fixes, and a minimum app version keeps it out of old app builds. The offline periods decide how long an app goes on showing work data without checking in with Intune, which is how long a lost phone or a person who has left keeps it. One assigned policy for Android needs to set both minimum versions, check access again after 12 hours offline at most, and wipe the work data after 90 days offline at most.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "PR.PS-02"
+      },
+      "references": {
+        "maester": [
+          "MT.1247",
+          "MT.1248"
+        ]
+      },
+      "noAttack": "What it stops happens on the phone itself, to the work data inside a managed app. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
+    },
+    {
+      "id": "EP-065",
+      "domain": "endpoint",
+      "title": "Android work apps act on the device threat level",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-threat.json",
+        "09-intune-mde-connector.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-mde-connector.json"
+      ],
+      "pass": "facts.appProtectionThreatAndroid && facts.mtdConnectorAndroid",
+      "affected": "facts.appProtectionThreatAndroidLacking",
+      "remediation": [
+        "Connect a mobile threat defense service to Intune, such as Microsoft Defender for Endpoint, under Tenant administration, Connectors and tokens, Mobile Threat Defense, and under App protection policy evaluation turn on its use for Android.",
+        "In Intune, Apps, App protection policies, open the Android policy that people are assigned.",
+        "Under Conditional launch, Device conditions, add Max allowed device threat level with the value Low or Secured and the action Block access, or Wipe data."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People whose phone has a threat above Low lose the work apps until it is removed, and may be asked to install the threat defense app."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/protect/mtd-app-protection-policy",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "A mobile threat defense service, such as Microsoft Defender for Endpoint on the phone, tells Intune when a phone carries malware, a malicious profile or a network attack. The app protection policy decides what that means for work data. One assigned policy for Android needs to allow a threat level of Low at most, or Secured, and block access or wipe the data above it; Medium lets a phone with a known threat go on reading the data. The setting acts on nothing without a service to report the level, so the check also needs a mobile threat defense connector in Intune that is in use and whose data app protection uses on Android. A connector used only for compliance does not count. Where the connectors were not read, or do not say this, a policy that holds the bar has no answer; one that falls short still fails.",
+      "frameworks": {
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": "",
+        "nist-csf-2": "DE.CM-09"
+      },
+      "references": {
+        "maester": [
+          "MT.1249"
+        ]
+      },
+      "noAttack": "What it stops happens on the phone itself, to the work data inside a managed app. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
     }
   ]
 }

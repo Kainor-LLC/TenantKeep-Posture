@@ -971,14 +971,22 @@
     {
       "id": "PJ-023",
       "name": "Work apps on phones",
-      "what": "App protection for work apps on phones, checked again often, with jailbroken and rooted devices and disabled accounts blocked.",
+      "what": "App protection for work apps on phones: a strong PIN, work data kept in managed apps and encrypted, minimum versions, limited offline access and the device threat level acted on, checked again often, with jailbroken and rooted devices and disabled accounts blocked.",
       "checks": [
         "EP-018",
         "EP-046",
         "UX-018",
         "EP-039",
         "EP-040",
-        "EP-051"
+        "EP-051",
+        "EP-058",
+        "EP-059",
+        "EP-060",
+        "EP-061",
+        "EP-062",
+        "EP-063",
+        "EP-064",
+        "EP-065"
       ],
       "needs": [
         {

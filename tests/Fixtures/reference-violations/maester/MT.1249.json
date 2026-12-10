@@ -1,0 +1,16 @@
+{
+  "item": "MT.1249",
+  "breaks": "The only Android app protection policy only warns above the device threat level.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-threat.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "MobileThreatDefenseRemediationAction"
+      ],
+      "set": "warn"
+    }
+  ]
+}

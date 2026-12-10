@@ -666,7 +666,7 @@ Write-Demo '09-intune-role-groups' @(
 )
 Write-Demo '09-intune-scope-tags' @(@{ Id = '0'; DisplayName = 'Default'; IsBuiltIn = $true }, @{ Id = '1'; DisplayName = 'Mac'; IsBuiltIn = $false })
 Write-Demo '09-intune-approval-policies' @()
-Write-Demo '09-intune-mde-connector' @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; LastHeartbeatDateTime = Get-DemoDate 0.1; DaysSinceLastHeartbeat = 0; WindowsDeviceBlockedOnMissingPartnerData = $false; WindowsEnabled = $true; MacEnabled = $true; LinuxEnabled = $null; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false }
+Write-Demo '09-intune-mde-connector' @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; LastHeartbeatDateTime = Get-DemoDate 0.1; DaysSinceLastHeartbeat = 0; WindowsDeviceBlockedOnMissingPartnerData = $false; WindowsEnabled = $true; MacEnabled = $true; LinuxEnabled = $null; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false; IosMobileApplicationManagementEnabled = $true; AndroidMobileApplicationManagementEnabled = $true }
 Write-Demo '09-intune-device-cleanup' @{ Enabled = $true; DeviceInactivityBeforeRetirementInDays = 90; Rules = @(@{ Id = 'r1'; DisplayName = 'All platforms'; PlatformType = 'all'; DeviceInactivityBeforeRetirementInDays = 90 }) }
 Write-Demo '09-intune-settings' @{ SecureByDefault = $true }
 Write-Demo '09-intune-comanagement' @{ CoManagedDevices = 0; Workloads = @() }
@@ -801,6 +801,16 @@ Write-Demo '09-intune-app-protection-access' @(
 Write-Demo '09-intune-app-protection-device-conditions' @(
     @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; DeviceComplianceRequired = $true; AppActionIfDeviceComplianceRequired = 'block' }
     @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; DeviceComplianceRequired = $true; AppActionIfDeviceComplianceRequired = 'block'; RequiredAndroidSafetyNetDeviceAttestationType = 'basicIntegrityAndDeviceCertification'; AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'block' }
+)
+# A strong PIN, work data kept in managed apps and encrypted, minimum versions and offline limits (EP-058 to EP-060,
+# EP-062 to EP-064), and a block above a Low device threat level (EP-061, EP-065).
+Write-Demo '09-intune-app-protection-settings' @(
+    @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; PinRequired = $true; SimplePinBlocked = $true; MinimumPinLength = 6; MaximumPinRetries = 5; AllowedOutboundDataTransferDestinations = 'managedApps'; AllowedOutboundClipboardSharingLevel = 'managedAppsWithPasteIn'; SaveAsBlocked = $true; DataBackupBlocked = $true; MinimumRequiredOsVersion = '17.6'; MinimumRequiredAppVersion = '4.2400.0'; PeriodOfflineBeforeAccessCheck = 'PT12H'; PeriodOfflineBeforeWipeIsEnforced = 'P90D'; AppDataEncryptionType = 'whenDeviceLocked' }
+    @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; PinRequired = $true; SimplePinBlocked = $true; MinimumPinLength = 6; MaximumPinRetries = 5; AllowedOutboundDataTransferDestinations = 'managedApps'; AllowedOutboundClipboardSharingLevel = 'managedAppsWithPasteIn'; SaveAsBlocked = $true; DataBackupBlocked = $true; MinimumRequiredOsVersion = '13.0'; MinimumRequiredAppVersion = '4.2400.0'; PeriodOfflineBeforeAccessCheck = 'PT12H'; PeriodOfflineBeforeWipeIsEnforced = 'P90D'; EncryptAppData = $true; DisableAppEncryptionIfDeviceEncryptionIsEnabled = $false; ScreenCaptureBlocked = $true }
+)
+Write-Demo '09-intune-app-protection-threat' @(
+    @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; MaximumAllowedDeviceThreatLevel = 'low'; MobileThreatDefenseRemediationAction = 'block' }
+    @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; MaximumAllowedDeviceThreatLevel = 'low'; MobileThreatDefenseRemediationAction = 'block' }
 )
 
 # --- Defender ----------------------------------------------------------------------------------------------------------------

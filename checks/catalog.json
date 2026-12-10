@@ -356,7 +356,15 @@
         "DEV-049": "New: whether every iPhone and iPad is held by an assigned compliance policy to a passcode of six characters, simple ones blocked, the screen locked and the passcode asked within five minutes. A run before this version left out a passcode setting with no value, so where a policy left one unset it has no answer until Intune is collected again. Not filed under Maester's MT.1229, which fails a passcode asked Immediately.",
         "DEV-050": "New: whether every iPhone and iPad is held by an assigned compliance policy to a minimum iOS version. Filed under Maester's MT.1230.",
         "EM-050": "New: whether an app limited to some mailboxes by Exchange RBAC for Applications also holds, for every mailbox, a permission in Entra that overlaps the scoped one, on Microsoft Graph or Office 365 Exchange Online. Needs an Exchange collection made with this version or later. Filed under Maester's MT.1252.",
-        "AZ-060": "New: whether the tenant's Azure subscription policy lets subscriptions leave the tenant or be brought into it. A tenant that never saved the policy passes, on Microsoft's default since 1 May 2026. Needs an Azure collection made with this version or later. Filed under Maester's MT.1227."
+        "AZ-060": "New: whether the tenant's Azure subscription policy lets subscriptions leave the tenant or be brought into it. A tenant that never saved the policy passes, on Microsoft's default since 1 May 2026. Needs an Azure collection made with this version or later. Filed under Maester's MT.1227.",
+        "EP-058": "New: whether an assigned iOS app protection policy requires a PIN of six digits or more, blocks simple PINs and allows five tries at most. Needs an Intune collection made with this version or later. Filed under Maester's MT.1238.",
+        "EP-059": "New: whether an assigned iOS app protection policy keeps organization data in managed apps, blocks Save As and backups, and encrypts the data whenever the device is locked. Needs an Intune collection made with this version or later. Filed under Maester's MT.1239 and MT.1240.",
+        "EP-060": "New: whether an assigned iOS app protection policy sets a minimum iOS and app version, checks access again within 12 hours offline and wipes after 90 days offline. Needs an Intune collection made with this version or later. Filed under Maester's MT.1241 and MT.1242.",
+        "EP-061": "New: whether an assigned iOS app protection policy blocks or wipes on a device threat level above Low, and a mobile threat defense connector in use feeds app protection on iOS. Needs an Intune collection made with this version or later. Filed under Maester's MT.1243.",
+        "EP-062": "New: as EP-058, for Android. Needs an Intune collection made with this version or later. Filed under Maester's MT.1244.",
+        "EP-063": "New: as EP-059 for Android, with screen capture blocked and encryption kept on an encrypted device. Needs an Intune collection made with this version or later. Filed under Maester's MT.1245, MT.1246 and MT.1250.",
+        "EP-064": "New: as EP-060, for Android. Needs an Intune collection made with this version or later. Filed under Maester's MT.1247 and MT.1248.",
+        "EP-065": "New: as EP-061, for Android. Needs an Intune collection made with this version or later. Filed under Maester's MT.1249."
       }
     },
     {

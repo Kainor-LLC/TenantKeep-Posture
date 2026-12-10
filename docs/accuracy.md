@@ -38,14 +38,14 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 
 | Proof | Checks |
 |---|---|
-| Checks shipped | 572 |
-| Fails on a violation fixture | 264 |
-| Passes on the compliant base of a fixture | 264 |
-| No answer when a file it needs is missing: every file | 477 |
+| Checks shipped | 580 |
+| Fails on a violation fixture | 272 |
+| Passes on the compliant base of a fixture | 272 |
+| No answer when a file it needs is missing: every file | 485 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
-| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 431 |
-| Read in part: no answer | 463 |
+| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 439 |
+| Read in part: no answer | 471 |
 | Read in part: findings stand, never passes | 22 |
 
 ## Every check
@@ -262,7 +262,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | DEV-049 | iOS compliance asks for a strong passcode and a screen lock within five minutes | no | no | yes | yes | no answer |
 | DEV-050 | iOS compliance sets a minimum iOS version | Maester MT.1230 | yes | yes | yes | no answer |
 
-### Endpoint security (55)
+### Endpoint security (63)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -321,6 +321,14 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-055 | No discovered device that can be onboarded is left without Defender | no | no | yes | yes | no answer |
 | EP-056 | No device holds critical and ordinary credentials together | Maester MT.1086 | yes | yes | no | no answer |
 | EP-057 | Devices with critical credentials have a TPM | no | no | yes | no | no answer |
+| EP-058 | iOS work apps ask for a strong PIN | Maester MT.1238 | yes | yes | yes | no answer |
+| EP-059 | iOS work apps keep organization data in managed apps, encrypted | Maester MT.1239, Maester MT.1240 | yes | yes | yes | no answer |
+| EP-060 | iOS work apps set minimum versions and limit offline access | Maester MT.1241, Maester MT.1242 | yes | yes | yes | no answer |
+| EP-061 | iOS work apps act on the device threat level | Maester MT.1243 | yes | yes | yes | no answer |
+| EP-062 | Android work apps ask for a strong PIN | Maester MT.1244 | yes | yes | yes | no answer |
+| EP-063 | Android work apps keep organization data in managed apps, encrypted and out of screenshots | Maester MT.1245, Maester MT.1246, Maester MT.1250 | yes | yes | yes | no answer |
+| EP-064 | Android work apps set minimum versions and limit offline access | Maester MT.1247, Maester MT.1248 | yes | yes | yes | no answer |
+| EP-065 | Android work apps act on the device threat level | Maester MT.1249 | yes | yes | yes | no answer |
 
 ### Email security (50)
 

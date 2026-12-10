@@ -557,7 +557,7 @@ function Get-PostureEndpointFact {
     $platforms = @($OrgProfile['platforms'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
     # EP-018 is iOS and EP-046 is Android, each judged on its own policies and applied only where the profile names the
     # platform. A profile that names no platform says nothing about phones, which is no answer, never nothing to protect.
-    if ($platforms.Count -eq 0) { foreach ($id in 'EP-018', 'EP-039', 'EP-040', 'EP-046', 'EP-051') { $notEvaluated[$id] = 'The profile names no platforms, so whether phones are in use is not known. Set platforms in profile.json.' } }
+    if ($platforms.Count -eq 0) { foreach ($id in 'EP-018', 'EP-039', 'EP-040', 'EP-046', 'EP-051', 'EP-058', 'EP-059', 'EP-060', 'EP-061', 'EP-062', 'EP-063', 'EP-064', 'EP-065') { $notEvaluated[$id] = 'The profile names no platforms, so whether phones are in use is not known. Set platforms in profile.json.' } }
     # Each half that is missing, per platform; one that is not known is not listed.
     $mobileGaps = {
         param($Protected, $Blocked, [string] $Platform, [string] $Broken)
@@ -599,12 +599,12 @@ function Get-PostureEndpointFact {
     $access = & $load '09-intune-app-protection-access'; $conditions = & $load '09-intune-app-protection-device-conditions'
     if ($null -eq $access) { & $missing @('EP-039', 'EP-040') '09-intune-app-protection-access' }
     if ($null -eq $conditions) { & $missing @('EP-051') '09-intune-app-protection-device-conditions' }
+    # A test of one property: true, false, or null when the row does not have it. A null value is the test's to judge.
+    $asks = { param($p, [string] $Name, [scriptblock] $Test) if (Test-PostureRowPresent @($p) $Name) { [bool](& $Test (Get-PostureValue $p $Name)) } else { $null } }
+    $isTrue = { param($x) $x -eq $true }
+    $every = { param([object[]] $Answers) if ($Answers -contains $false) { $false } elseif (@($Answers | Where-Object { $null -eq $_ }).Count -gt 0) { $null } else { $true } }
     if ($null -ne $access -or $null -ne $conditions) {
-        # A test of one property: true, false, or null when the row does not have it. A null value is the test's to judge.
-        $asks = { param($p, [string] $Name, [scriptblock] $Test) if (Test-PostureRowPresent @($p) $Name) { [bool](& $Test (Get-PostureValue $p $Name)) } else { $null } }
-        $isTrue = { param($x) $x -eq $true }
         $within30 = { param($x) if ([string]::IsNullOrWhiteSpace([string]$x)) { return $false }; try { [System.Xml.XmlConvert]::ToTimeSpan([string]$x).TotalMinutes -le 30 } catch { $false } }
-        $every = { param([object[]] $Answers) if ($Answers -contains $false) { $false } elseif (@($Answers | Where-Object { $null -eq $_ }).Count -gt 0) { $null } else { $true } }
         $gate = { param($p) $pin = & $asks $p 'PinRequired' $isTrue; $cred = & $asks $p 'OrganizationalCredentialsRequired' $isTrue; if ($pin -eq $true -or $cred -eq $true) { $true } elseif ($null -eq $pin -or $null -eq $cred) { $null } else { $false } }
         # EP-051 (Zero Trust 51014): on a jailbroken or rooted device the app blocks access or wipes, and on Android a
         # device that fails Google's integrity check for certified devices is blocked or wiped too: Microsoft's level 1,
@@ -634,6 +634,114 @@ function Get-PostureEndpointFact {
             }
             $facts[$name] = $(if ($lacking.Count -gt 0) { $false } elseif ($unsure -or $platforms.Count -eq 0) { $null } else { $true })
             $affected["$($name)Lacking"] = @($lacking)
+        }
+    }
+
+    # EP-058 to EP-065 (Maester MT.1238 to MT.1250): the PIN, data protection, conditional launch and device threat
+    # settings of the app protection policies, one check for each section on each platform. One assigned policy of the
+    # platform has to hold every setting of the section. Maester asks one policy to hold each of its tests' settings, so
+    # a check that names several of its tests asks at least as much as each. Two bars are higher than Maester's:
+    # - On iOS the data counts as encrypted only when it is protected whenever the device is locked (whenDeviceLocked,
+    #   or whenDeviceLockedExceptOpenFiles for a file already open). afterDeviceRestart leaves it readable from the
+    #   first unlock on, and useDeviceSettings leaves it to the device. The admin center's Encrypt org data set to
+    #   Require writes whenDeviceLocked (verify).
+    # - The device threat level counts at Low or Secured, the value Microsoft's enhanced data protection level gives
+    #   (verify); Maester takes Medium.
+    # A setting that is null is Microsoft's Not configured and fails its part; a property the row does not have leaves
+    # that policy with no answer. Each check applies only where the profile names its platform (applicableWhen).
+    $mamSettings = & $load '09-intune-app-protection-settings'; $mamThreat = & $load '09-intune-app-protection-threat'
+    if ($null -eq $mamSettings) { & $missing @('EP-058', 'EP-059', 'EP-060', 'EP-062', 'EP-063', 'EP-064') '09-intune-app-protection-settings' }
+    if ($null -eq $mamThreat) { & $missing @('EP-061', 'EP-065') '09-intune-app-protection-threat' }
+    # A count as Graph sends it, a JSON number; anything else is none.
+    $wholeNumber = { param($x) if ($x -is [int] -or $x -is [long]) { [long]$x } else { $null } }
+    # An ISO 8601 duration as Graph writes Edm.Duration ('PT12H', 'P90D'); anything else is none.
+    $duration = { param($x) if ([string]::IsNullOrWhiteSpace([string]$x)) { return $null }; try { [System.Xml.XmlConvert]::ToTimeSpan([string]$x) } catch { $null } }
+    # Each part: the property, its test, and what the policy is without when the test fails.
+    $mamParts = @{
+        pin       = @(
+            , @('PinRequired', $isTrue, 'a PIN required')
+            , @('SimplePinBlocked', $isTrue, 'simple PINs blocked')
+            , @('MinimumPinLength', { param($x) $n = & $wholeNumber $x; $null -ne $n -and $n -ge 6 }, 'a PIN of 6 or more')
+            , @('MaximumPinRetries', { param($x) $n = & $wholeNumber $x; $null -ne $n -and $n -ge 1 -and $n -le 5 }, '5 tries or fewer')
+        )
+        data      = @(
+            , @('AllowedOutboundDataTransferDestinations', { param($x) [string]$x -in 'managedApps', 'none' }, 'organization data kept to managed apps')
+            , @('AllowedOutboundClipboardSharingLevel', { param($x) [string]$x -in 'managedApps', 'managedAppsWithPasteIn', 'blocked' }, 'cut, copy and paste kept to managed apps')
+            , @('SaveAsBlocked', $isTrue, 'Save As blocked')
+            , @('DataBackupBlocked', $isTrue, 'backups blocked')
+        )
+        dataIos   = @(, @('AppDataEncryptionType', { param($x) [string]$x -in 'whenDeviceLocked', 'whenDeviceLockedExceptOpenFiles' }, 'encryption when the device is locked'))
+        # disableAppEncryptionIfDeviceEncryptionIsEnabled is a flag Graph does not leave null (verify); a null is not
+        # taken for false.
+        dataDroid = @(
+            , @('EncryptAppData', $isTrue, 'organization data encrypted')
+            , @('DisableAppEncryptionIfDeviceEncryptionIsEnabled', { param($x) $x -eq $false }, 'encryption kept on an encrypted device')
+            , @('ScreenCaptureBlocked', $isTrue, 'screen capture blocked')
+        )
+        launch    = @(
+            , @('MinimumRequiredOsVersion', { param($x) -not [string]::IsNullOrWhiteSpace([string]$x) }, 'a minimum operating system version')
+            , @('MinimumRequiredAppVersion', { param($x) -not [string]::IsNullOrWhiteSpace([string]$x) }, 'a minimum app version')
+            , @('PeriodOfflineBeforeAccessCheck', { param($x) $t = & $duration $x; $null -ne $t -and $t.TotalHours -gt 0 -and $t.TotalHours -le 12 }, 'an access check after 12 hours offline at most')
+            , @('PeriodOfflineBeforeWipeIsEnforced', { param($x) $t = & $duration $x; $null -ne $t -and $t.TotalDays -gt 0 -and $t.TotalDays -le 90 }, 'a wipe after 90 days offline at most')
+        )
+        threat    = @(
+            , @('MaximumAllowedDeviceThreatLevel', { param($x) [string]$x -in 'secured', 'low' }, 'a device threat level of Low at most')
+            , @('MobileThreatDefenseRemediationAction', { param($x) [string]$x -in 'block', 'wipe' }, 'a block or wipe above it')
+        )
+    }
+    $mamChecks = @(
+        @{ fact = 'appProtectionPinIos'; rows = $mamSettings; platform = 'ios'; label = 'iOS'; parts = $mamParts.pin }
+        @{ fact = 'appProtectionDataIos'; rows = $mamSettings; platform = 'ios'; label = 'iOS'; parts = @($mamParts.data) + @($mamParts.dataIos) }
+        @{ fact = 'appProtectionLaunchIos'; rows = $mamSettings; platform = 'ios'; label = 'iOS'; parts = $mamParts.launch }
+        @{ fact = 'appProtectionThreatIos'; rows = $mamThreat; platform = 'ios'; label = 'iOS'; parts = $mamParts.threat }
+        @{ fact = 'appProtectionPinAndroid'; rows = $mamSettings; platform = 'android'; label = 'Android'; parts = $mamParts.pin }
+        @{ fact = 'appProtectionDataAndroid'; rows = $mamSettings; platform = 'android'; label = 'Android'; parts = @($mamParts.data) + @($mamParts.dataDroid) }
+        @{ fact = 'appProtectionLaunchAndroid'; rows = $mamSettings; platform = 'android'; label = 'Android'; parts = $mamParts.launch }
+        @{ fact = 'appProtectionThreatAndroid'; rows = $mamThreat; platform = 'android'; label = 'Android'; parts = $mamParts.threat }
+    )
+    foreach ($check in $mamChecks) {
+        if ($null -eq $check.rows) { continue }
+        $answers = [System.Collections.Generic.List[string]]::new(); $lacking = [System.Collections.Generic.List[object]]::new()
+        foreach ($p in @(& $rows $check.rows)) {
+            # A policy that does not say its platform could be this platform's: it can leave the answer open, never settle it.
+            $of = [string](Get-PostureValue $p 'Platform')
+            if ($of -and $of -ne $check.platform) { continue }
+            $assigned = & $asks $p 'IsAssigned' $isTrue
+            $said = [System.Collections.Generic.List[object]]::new(); $said.Add($assigned)
+            $without = [System.Collections.Generic.List[string]]::new()
+            foreach ($part in $check.parts) { $held = & $asks $p $part[0] $part[1]; $said.Add($held); if ($held -eq $false) { $without.Add($part[2]) } }
+            $a = & $every $said.ToArray()
+            $answers.Add($(if ($null -eq $a -or (-not $of -and $a)) { 'unsure' } elseif ($a) { 'yes' } else { 'no' }))
+            if ($of) {
+                $why = @(@(if ($assigned -eq $false) { 'assigned to nobody' }) + @(if ($without.Count -gt 0) { "without $($without -join ', ')" }))
+                if ($why.Count -gt 0) { $lacking.Add([ordered]@{ name = [string](Get-PostureValue $p 'DisplayName'); detail = $why -join '; ' }) }
+            }
+        }
+        $facts[$check.fact] = $(if ($answers -contains 'yes') { $true } elseif ($answers -contains 'unsure') { $null } else { $false })
+        $affected["$($check.fact)Lacking"] = @(if ($facts[$check.fact] -eq $false) { if ($lacking.Count -gt 0) { $lacking } else { [ordered]@{ name = $check.label; detail = "no app protection policy for $($check.label)" } } })
+    }
+    # EP-061 and EP-065 also need a mobile threat defense connector that is connected and whose data app protection
+    # uses on the platform: without one Intune has no threat level to compare, and the setting acts on nothing. Any
+    # partner counts, Defender or another. PartnerState enabled is a connector in use (available is one set up and not
+    # in use, unresponsive one that stopped: mobileThreatPartnerTenantState, Graph beta). Ios- and
+    # AndroidMobileApplicationManagementEnabled say its data is used in app protection evaluations; IosEnabled and
+    # AndroidEnabled are for compliance and do not count here. A connector that does not say either could be the one,
+    # so it leaves the answer open unless another settles it, and no connector at all is a fail. The connector file is
+    # optional to both checks: without it a policy that falls short still fails, and one that holds has no answer.
+    $mtd = & $load '09-intune-mde-connector'
+    foreach ($pair in @(@('Ios', 'iOS', 'IosMobileApplicationManagementEnabled'), @('Android', 'Android', 'AndroidMobileApplicationManagementEnabled'))) {
+        $fact = "mtdConnector$($pair[0])"; $threatFact = "appProtectionThreat$($pair[0])"; $id = $(if ($pair[0] -eq 'Ios') { 'EP-061' } else { 'EP-065' })
+        $seen = @(if ($null -ne $mtd) {
+                foreach ($c in @(& $rows $mtd)) {
+                    $both = & $every @((& $asks $c 'PartnerState' { param($x) [string]$x -eq 'enabled' }), (& $asks $c $pair[2] $isTrue))
+                    if ($null -eq $both) { 'unsure' } elseif ($both) { 'yes' } else { 'no' }
+                }
+            })
+        $facts[$fact] = $(if ($null -eq $mtd) { $null } elseif ($seen -contains 'yes') { $true } elseif ($seen -contains 'unsure') { $null } else { $false })
+        if ($facts[$fact] -eq $false) { $affected["$($threatFact)Lacking"] = @(@($affected["$($threatFact)Lacking"] | Where-Object { $_ }) + [ordered]@{ name = 'Mobile threat defense connector'; detail = "none connected whose data app protection uses on $($pair[1])" }) }
+        # Said only where the policy does not already fail the check, so a fail stands.
+        if ($null -eq $facts[$fact] -and $facts.Contains($threatFact) -and $facts[$threatFact] -ne $false -and -not $notEvaluated.ContainsKey($id)) {
+            $notEvaluated[$id] = $(if ($null -eq $mtd) { "09-intune-mde-connector.json was not collected, so whether a mobile threat defense connector feeds app protection on $($pair[1]) is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { "09-intune-mde-connector.json does not say, of a connector, whether it is in use or whether app protection on $($pair[1]) uses its data (runs before this version did not read it). Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })
         }
     }
 

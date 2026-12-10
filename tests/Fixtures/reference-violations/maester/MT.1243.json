@@ -1,0 +1,16 @@
+{
+  "item": "MT.1243",
+  "breaks": "The only iOS app protection policy allows a device threat level of High.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-threat.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "MaximumAllowedDeviceThreatLevel"
+      ],
+      "set": "high"
+    }
+  ]
+}
