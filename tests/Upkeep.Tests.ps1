@@ -167,7 +167,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
     BeforeAll {
         # What the stand-ins answer, from a global function, because they are called from inside build.ps1, where
         # $script: is build.ps1's own.
-        $standIn = @{ Fail = @(); ChildExit = 0; Schemas = $script:Schemas; Tested = $script:Tested; AttackPin = $script:AttackPin; Fixtures = $script:UpkeepFixtures; Releases = @{}; Gallery = @{}; Pins = $script:ReferencePins; AuthPackage = $script:AuthPackage; DefaultAuthPackage = $script:AuthPackage }
+        $standIn = @{ Fail = @(); ChildExit = 0; Schemas = $script:Schemas; Tested = $script:Tested; AttackPin = $script:AttackPin; Fixtures = $script:UpkeepFixtures; Releases = @{}; Gallery = @{}; Pins = $script:ReferencePins; AuthPackage = $script:AuthPackage; DefaultAuthPackage = $script:AuthPackage; AuthPackages = @{}; Newest = @{} }
         Set-Item -Path function:global:Get-TkpUpkeepStandIn -Value { $standIn }.GetNewClosure()
     }
     AfterAll { Remove-Item -Path Function:\Get-TkpUpkeepStandIn -ErrorAction SilentlyContinue }
@@ -177,6 +177,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         (Get-TkpUpkeepStandIn).Releases = @{}
         (Get-TkpUpkeepStandIn).Gallery = @{}
         (Get-TkpUpkeepStandIn).AuthPackage = (Get-TkpUpkeepStandIn).DefaultAuthPackage
+        (Get-TkpUpkeepStandIn).AuthPackages = @{}
+        (Get-TkpUpkeepStandIn).Newest = @{}
         Mock Invoke-WebRequest {
             $s = Get-TkpUpkeepStandIn
             $what = $(switch -Wildcard ($Uri) { '*licensing.csv' { 'Licensing list' } '*clean_v10_metadata*' { 'Graph v1.0' } '*clean_beta_metadata*' { 'Graph beta' } '*learn.microsoft.com*' { 'Learn links' } '*powershellgallery.com/api/v2/Packages*' { 'Gallery' } '*powershellgallery.com/api/v2/package/*' { 'Graph package' } '*permissions-reference.md' { 'Permissions' } default { 'other' } })
@@ -184,7 +186,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
             if ($what -eq 'Graph v1.0') { Copy-Item (Join-Path $s.Schemas 'v1.0.xml') $OutFile; return }
             if ($what -eq 'Graph beta') { Copy-Item (Join-Path $s.Schemas 'beta.xml') $OutFile; return }
             if ($what -eq 'Permissions') { Copy-Item (Join-Path $s.Fixtures 'permissions-reference.md') $OutFile; return }
-            if ($what -eq 'Graph package') { Copy-Item $s.AuthPackage $OutFile; return }
+            # The package of the version asked for when the test gives one, otherwise the default.
+            if ($what -eq 'Graph package') { $v = ($Uri -split '/')[-1]; Copy-Item $(if ($s.AuthPackages.ContainsKey($v)) { $s.AuthPackages[$v] } else { $s.AuthPackage }) $OutFile; return }
             if ($what -eq 'Gallery') {
                 # The vendored entry, as the module and version asked for, listing the commands the test gives, or
                 # by default every cmdlet the made-up inventory names for that module.
@@ -220,7 +223,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         Mock Find-Module {
             $s = Get-TkpUpkeepStandIn
             if ($s.Fail -contains 'Module versions') { throw 'Unable to resolve package source https://www.powershellgallery.com/api/v2' }
-            [pscustomobject]@{ Version = $s.Tested[[string]$Name] }
+            # The newest version the test gives, otherwise the one the collectors were tested with.
+            [pscustomobject]@{ Version = $(if ($s.Newest.ContainsKey([string]$Name)) { $s.Newest[[string]$Name] } else { $s.Tested[[string]$Name] }) }
         }
         # The child build that rebuilds bundles.json from the downloaded list: it leaves the copy as it was, and ends
         # with the exit code the test asks for.
@@ -356,6 +360,42 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
         $graph = @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).sources | Where-Object name -EQ 'Graph AuthType values')[0]
         "$($graph.state): $($graph.detail)" | Should -Be 'failed: no assembly under the package defines Microsoft.Graph.PowerShell.Authentication.AuthenticationType'
+    }
+
+    It 'reports an AuthType value of the Graph SDK version the module is tested with, apart from the newest, and reads one package when they are the same' {
+        $graphVersion = $script:Tested['Microsoft.Graph.Authentication']
+        $where = 'Get-PostureGraphAuthType (TenantKeep.Posture/Private/Test-PostureAppOnlySignIn.ps1)'
+        # The newest matches the module's list; the tested version has a value the list lacks and lacks one it has.
+        (Get-TkpUpkeepStandIn).Newest = @{ 'Microsoft.Graph.Authentication' = '9.9.0' }
+        (Get-TkpUpkeepStandIn).AuthPackages = @{ $graphVersion = Build-AuthTypePackage -Value (@($script:AuthTypes | Where-Object { $_ -ne 'EnvironmentVariable' }) + 'FederatedToken') }
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
+        @($status.findings | Where-Object { $_ -like '*AuthType*' }) | Should -Be @(
+            "Microsoft.Graph.Authentication $graphVersion, the version the module is tested with (Get-PostureModuleRequirement), has the AuthType value FederatedToken, which the module does not know. Decide whether each is a person's sign-in or an application's own, add it to $where, and check Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission."
+            "Microsoft.Graph.Authentication $graphVersion, the version the module is tested with (Get-PostureModuleRequirement), does not have the AuthType value EnvironmentVariable, which the module reads. Remove it from $where, or move the tested version to one that has it."
+        )
+        @($status.sources | Where-Object name -EQ 'Graph AuthType values')[0].state | Should -Be 'checked'
+        Should -Invoke Invoke-WebRequest -ParameterFilter { $Uri -eq 'https://www.powershellgallery.com/api/v2/package/Microsoft.Graph.Authentication/9.9.0' } -Exactly -Times 1 -Scope It
+        Should -Invoke Invoke-WebRequest -ParameterFilter { $Uri -eq "https://www.powershellgallery.com/api/v2/package/Microsoft.Graph.Authentication/$graphVersion" } -Exactly -Times 1 -Scope It
+
+        # The newest is the tested version: one download, and one finding in the newest's words.
+        (Get-TkpUpkeepStandIn).Newest = @{}
+        (Get-TkpUpkeepStandIn).AuthPackages = @{ $graphVersion = Build-AuthTypePackage -Value (@($script:AuthTypes) + 'FederatedToken') }
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).findings | Where-Object { $_ -like '*AuthType*' }) | Should -Be @("Microsoft.Graph.Authentication $graphVersion has the AuthType value FederatedToken, which the module does not know; it lists those of $graphVersion. Decide whether each is a person's sign-in or an application's own, add it to $where, and check Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission.")
+        Should -Invoke Invoke-WebRequest -ParameterFilter { $Uri -like 'https://www.powershellgallery.com/api/v2/package/Microsoft.Graph.Authentication/*' } -Exactly -Times 3 -Scope It -Because 'two versions in the first run, and the one version of the second run downloaded once'
+    }
+
+    It 'fails the Graph AuthType source, naming why, when the module lists no tested version of the Graph SDK' {
+        $root = Copy-UpkeepTree
+        $file = Join-Path $root 'TenantKeep.Posture' 'Private' 'Get-PostureModuleRequirement.ps1'
+        $text = Get-Content -Raw -LiteralPath $file
+        $text | Should -Match "name = 'Microsoft\.Graph\.Authentication'; tested = '"
+        # The row stays, with its tested version blank.
+        Set-Content -LiteralPath $file -Value ($text -replace "(name = 'Microsoft\.Graph\.Authentication'; tested = ')[^']+'", '$1''')
+        $out = Invoke-UpkeepTask -Root $root
+        $graph = @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).sources | Where-Object name -EQ 'Graph AuthType values')[0]
+        "$($graph.state): $($graph.detail)" | Should -Be 'failed: no tested version of Microsoft.Graph.Authentication found in Get-PostureModuleRequirement.ps1'
     }
 
     It 'reports a reference with a newer release than its pin, and fails when GitHub does not answer' {

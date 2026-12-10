@@ -544,8 +544,8 @@ function Invoke-Upkeep {
     # What has gone stale since the data was last reviewed, as a Markdown report: Microsoft's licensing list against
     # bundles.json, a newer ATT&CK release or a mapped technique MITRE withdrew, newer major or minor versions of the
     # modules the collectors were tested with, each cmdlet of upkeep/cmdlet-inventory.json (the module's and
-    # collectors/windows') the newest version of its module no longer exports, an AuthType value the newest Graph SDK
-    # added or removed against the list the module reads (Get-PostureGraphAuthType), every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
+    # collectors/windows') the newest version of its module no longer exports, an AuthType value the newest Graph SDK, or
+    # the version the module is tested with, has or lacks against the list the module reads (Get-PostureGraphAuthType), every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
     # (missing, deprecated, or on beta and now in v1.0) and a beta Graph type a check waits on reaching v1.0, a Graph
     # permission of the sign-in manifests or an application permission of requirements.json Microsoft's permissions
     # reference no longer lists, a newer release of a
@@ -666,18 +666,32 @@ function Invoke-Upkeep {
 
         # The Graph SDK's AuthType values: the list the module reads (Get-PostureGraphAuthType, which
         # Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission rely on) against the AuthenticationType enum
-        # of the newest Microsoft.Graph.Authentication, read from the assemblies of its Gallery package without loading
-        # them. A value added or removed is a finding: a new kind of sign-in would otherwise be read as a person's.
+        # of the newest Microsoft.Graph.Authentication, and of the version the module is tested with
+        # (Get-PostureModuleRequirement) when that is another, each read from the assemblies of its Gallery package
+        # without loading them. A value added or removed is a finding: a new kind of sign-in would otherwise be read as
+        # a person's, and a list that is wrong for the tested version is wrong for the runs made with it.
         & $check 'Graph AuthType values' {
             . (Join-Path $Root 'tests' 'Fixtures' 'UpkeepSources.ps1')
             $expected = Get-ExpectedGraphAuthType -Path (Join-Path $SrcPath 'Private' 'Test-PostureAppOnlySignIn.ps1')
+            $pin = [regex]::Match((Get-Content -Raw (Join-Path $SrcPath 'Private' 'Get-PostureModuleRequirement.ps1')), "name = '$([regex]::Escape($expected.Module))'; tested = '([^']+)'")
+            if (-not $pin.Success) { throw "no tested version of $($expected.Module) found in Get-PostureModuleRequirement.ps1" }
+            $tested = $pin.Groups[1].Value
             $newest = [string](Find-Module -Name $expected.Module -Repository PSGallery -ErrorAction Stop).Version
-            $package = Join-Path $temp 'graph-authentication.zip'
-            Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/$($expected.Module)/$newest" -OutFile $package -UseBasicParsing
-            $unpacked = Join-Path $temp 'graph-authentication'
-            Expand-Archive -LiteralPath $package -DestinationPath $unpacked -Force
-            $result = Test-GraphAuthType -Expected $expected -Found (Read-GraphAuthTypeEnum -Path $unpacked) -Version $newest
+            $readEnum = {
+                param([string] $Version)
+                $package = Join-Path $temp "graph-authentication-$Version.zip"
+                Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/$($expected.Module)/$Version" -OutFile $package -UseBasicParsing
+                $unpacked = Join-Path $temp "graph-authentication-$Version"
+                Expand-Archive -LiteralPath $package -DestinationPath $unpacked -Force
+                , (Read-GraphAuthTypeEnum -Path $unpacked)
+            }
+            $result = Test-GraphAuthType -Expected $expected -Found (& $readEnum $newest) -Version $newest
             foreach ($f in $result.Findings) { $findings.Add($f) }
+            # The same version is read once, and what it says is reported once, above.
+            if ($tested -ne $newest) {
+                $result = Test-GraphAuthType -Expected $expected -Found (& $readEnum $tested) -Version $tested -Tested
+                foreach ($f in $result.Findings) { $findings.Add($f) }
+            }
         }
 
         # Microsoft Graph: every read of upkeep/graph-inventory.json against the schema Microsoft publishes

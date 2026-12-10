@@ -583,6 +583,13 @@ Describe 'The build dependencies' {
         foreach ($i in $script:Installed) { $i.Version | Should -Be "[$($pins[$i.Name])]" -Because "$($i.Name) is pinned" }
     }
 
+    It 'hold the Graph SDK at the version the module is tested with, which the weekly upkeep reads its AuthType values from' {
+        $requirement = Get-Content -Raw (Join-Path $script:Root 'TenantKeep.Posture' 'Private' 'Get-PostureModuleRequirement.ps1')
+        $tested = [regex]::Match($requirement, "name = 'Microsoft\.Graph\.Authentication'; tested = '([^']+)'")
+        $tested.Success | Should -BeTrue
+        (Get-BuildDependency $script:Release)['Microsoft.Graph.Authentication'] | Should -Be $tested.Groups[1].Value
+    }
+
     It 'are installed at the newest by the Monday run of CI, never older than the list, to show whether the list can move' {
         $pins = Get-BuildDependency $script:Ci
         $script:Installed = [System.Collections.Generic.List[object]]::new()
