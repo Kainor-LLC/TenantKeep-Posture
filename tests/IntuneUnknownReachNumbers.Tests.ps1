@@ -8,7 +8,8 @@
 # other. Up to ten such policies are tried in every combination. Above ten the best case falls back to bounds: a
 # policy's number is added only where no policy known to reach somebody sets it, and then the one most favourable to the
 # check (the largest timeout, the smallest interval above zero, a retention of zero or else the longest). Either way an
-# answer is given only where every combination agrees; anything else has no answer.
+# answer is given only where every combination agrees; anything else has no answer. EP-005, EP-026 and EP-027, which
+# ask for several choices, are combined the same way (at the end).
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
@@ -17,9 +18,10 @@ BeforeAll {
     New-Item -ItemType Directory -Path $script:Root | Out-Null
 
     # A Windows settings catalog policy: one known to reach a group, or one whose row leaves Assignments out (-Unknown).
+    # -Antivirus makes it the endpoint security antivirus policy EP-005 asks for.
     $script:Policy = {
-        param([string] $Id, [switch] $Unknown)
-        $row = [ordered]@{ Id = $Id; Name = "Policy $Id"; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'none'; TemplateDisplayName = $null; Targets = @('group') }
+        param([string] $Id, [switch] $Unknown, [switch] $Antivirus)
+        $row = [ordered]@{ Id = $Id; Name = "Policy $Id"; Platforms = 'windows10'; Technologies = $(if ($Antivirus) { 'mdm,microsoftSense' } else { 'mdm' }); TemplateFamily = $(if ($Antivirus) { 'endpointSecurityAntivirus' } else { 'none' }); TemplateDisplayName = $null; Targets = @('group') }
         if (-not $Unknown) { $row.Assignments = 1 }
         $row
     }
@@ -67,6 +69,9 @@ Describe 'The best case reads each check as its pass expression does' {
         $pass['EP-028'] | Should -Be 'facts.avCloudBlockHigh && facts.avCloudTimeoutSeconds >= thresholds.minCloudTimeoutSeconds'
         $pass['EP-029'] | Should -Be 'facts.avSignaturesBeforeScan && facts.avSignatureIntervalHours >= 1 && facts.avSignatureIntervalHours <= thresholds.maxSignatureIntervalHours'
         $pass['EP-031'] | Should -Be 'facts.avQuarantineKeptForever || facts.avQuarantineDays >= thresholds.minQuarantineDays'
+        $pass['EP-005'] | Should -Be 'facts.avPolicyAssigned && facts.avRealTime && facts.avCloudProtection && facts.avPua && facts.avSampleSubmission && facts.avScheduledScan'
+        $pass['EP-026'] | Should -Be 'facts.avArchiveScanning && facts.avEmailScanning && facts.avScriptScanning && facts.avRemovableDriveScanning && facts.avNetworkFileScanning'
+        $pass['EP-027'] | Should -Be 'facts.avBehaviorMonitoring && facts.avBothDirections'
     }
 }
 
@@ -165,5 +170,59 @@ Describe 'The best case of a number set by unknown policies (EP-028, EP-029, EP-
             $by = & $script:Case @(, @('daystoretaincleanedmalware', '10')) @(, @('daystoretaincleanedmalware', '0')) 'daystoretaincleanedmalware' '40' $count
             $by['EP-031'].status | Should -Be 'fail' -Because "with $count unknown policies, a keeps them 10 days ($($by['EP-031'].reason))"
         }
+    }
+}
+
+# EP-005, EP-026 and EP-027 each ask for several Defender choices at once. A policy that does not say whom it reaches
+# brings all of its choices or none: one that turns one on and another off cannot give the first without the second.
+Describe 'A policy that does not say whom it reaches counts whole on the checks of several choices (EP-005, EP-026, EP-027)' {
+    # Policy a sets both directions. u1 turns behaviour monitoring on and scans incoming files only. With u1 the
+    # direction is wrong; without it nothing turns behaviour monitoring on.
+    It 'fails EP-027 when the unknown policy that turns one choice on turns the other off' {
+        $by = & $script:Judge @((& $script:Policy 'a'), (& $script:Policy 'u1' -Unknown)) @((& $script:Setting 'a' 'realtimescandirection' '_0'), (& $script:Setting 'u1' 'allowbehaviormonitoring' '_1'), (& $script:Setting 'u1' 'realtimescandirection' '_1'))
+        $by['EP-027'].status | Should -Be 'fail' -Because "every combination fails ($($by['EP-027'].reason))"
+        $by['EP-027'].reason | Should -Match 'Not judged'
+    }
+
+    # u1 is the only antivirus policy of the endpoint security kind, and it turns cloud-delivered protection off. Without
+    # u1 there is no such policy; with it, cloud-delivered protection is off. Policy a sets all five choices on.
+    It 'fails EP-005 when the only antivirus policy does not say whom it reaches and turns a choice off' {
+        $five = @(@('allowrealtimemonitoring', '_1'), @('allowcloudprotection', '_1'), @('puaprotection', '_1'), @('submitsamplesconsent', '_1'), @('schedulescanday', '_0'))
+        $settings = @(@($five | ForEach-Object { & $script:Setting 'a' $_[0] $_[1] }) + @((& $script:Setting 'u1' 'allowrealtimemonitoring' '_1'), (& $script:Setting 'u1' 'allowcloudprotection' '_0')))
+        $by = & $script:Judge @((& $script:Policy 'a'), (& $script:Policy 'u1' -Unknown -Antivirus)) $settings
+        $by['EP-005'].status | Should -Be 'fail' -Because "u1 out leaves no antivirus policy, u1 in turns cloud protection off ($($by['EP-005'].reason))"
+        # The same policies with u1 setting nothing it turns off: u1 in passes, so there is no answer.
+        $settings = @(@($five | ForEach-Object { & $script:Setting 'a' $_[0] $_[1] }) + @(, (& $script:Setting 'u1' 'allowrealtimemonitoring' '_1')))
+        $by = & $script:Judge @((& $script:Policy 'a'), (& $script:Policy 'u1' -Unknown -Antivirus)) $settings
+        $by['EP-005'].status | Should -Be 'notEvaluated' -Because "u1 in passes, u1 out fails ($($by['EP-005'].reason))"
+    }
+
+    It 'has no answer on EP-026 when one combination of unknown policies passes' {
+        $four = @('allowarchivescanning', 'allowscriptscanning', 'allowfullscanremovabledrivescanning', 'allowscanningnetworkfiles')
+        $settings = @(@($four | ForEach-Object { & $script:Setting 'a' $_ '_1' }) + @((& $script:Setting 'u1' 'allowemailscanning' '_1'), (& $script:Setting 'u2' 'allowemailscanning' '_0')))
+        $by = & $script:Judge @((& $script:Policy 'a'), (& $script:Policy 'u1' -Unknown), (& $script:Policy 'u2' -Unknown)) $settings
+        $by['EP-026'].status | Should -Be 'notEvaluated' -Because "u1 in and u2 out passes, u2 in fails ($($by['EP-026'].reason))"
+    }
+
+    It 'fails EP-026 when every combination leaves one scan off' {
+        # u1 turns email scanning on and archive scanning off; a sets the other four, archives among them.
+        $four = @('allowarchivescanning', 'allowscriptscanning', 'allowfullscanremovabledrivescanning', 'allowscanningnetworkfiles')
+        $settings = @(@($four | ForEach-Object { & $script:Setting 'a' $_ '_1' }) + @((& $script:Setting 'u1' 'allowemailscanning' '_1'), (& $script:Setting 'u1' 'allowarchivescanning' '_0')))
+        $by = & $script:Judge @((& $script:Policy 'a'), (& $script:Policy 'u1' -Unknown)) $settings
+        $by['EP-026'].status | Should -Be 'fail' -Because "u1 in turns archives off, u1 out leaves email off ($($by['EP-026'].reason))"
+    }
+
+    It 'passes EP-027 only when every combination passes' {
+        $by = & $script:Judge @((& $script:Policy 'a'), (& $script:Policy 'u1' -Unknown)) @((& $script:Setting 'a' 'allowbehaviormonitoring' '_1'), (& $script:Setting 'a' 'realtimescandirection' '_0'), (& $script:Setting 'u1' 'allowbehaviormonitoring' '_1'))
+        $by['EP-027'].status | Should -Be 'pass' -Because "a passes alone and with u1 ($($by['EP-027'].reason))"
+    }
+
+    # Above ten the choices are bounded one by one, as before: u1's behaviour monitoring counts and its direction does
+    # not, so the best case passes and there is no answer.
+    It 'falls back to bounds above ten unknown policies on EP-027' {
+        $by = & $script:Case @(, @('realtimescandirection', '_0')) @(@('allowbehaviormonitoring', '_1'), @('realtimescandirection', '_1')) 'realtimescandirection' '_1' 11
+        $by['EP-027'].status | Should -Be 'notEvaluated' -Because "eleven unknown policies are not combined ($($by['EP-027'].reason))"
+        $by = & $script:Case @(, @('realtimescandirection', '_0')) @(@('allowbehaviormonitoring', '_1'), @('realtimescandirection', '_1')) 'realtimescandirection' '_1' 10
+        $by['EP-027'].status | Should -Be 'fail' -Because "ten unknown policies are combined ($($by['EP-027'].reason))"
     }
 }

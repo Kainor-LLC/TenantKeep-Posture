@@ -23,7 +23,10 @@ function Get-PostureEndpointFact {
         (-UnknownReachAs Credit: its settings count toward what a check asks for, and nothing it turns off counts) and
         at worst (-UnknownReachAs Penalty: what it turns off counts, and nothing it sets counts toward a check). An
         answer stands only where all three agree (Invoke-PostureCheckEvaluation): a fail when even the best case
-        fails, a pass when even the worst case passes. Each such policy, and the setting rows that name no policy in
+        fails, a pass when even the worst case passes. On the Defender Antivirus checks of several settings (EP-005,
+        EP-026 to EP-029, EP-031), the best case takes each such policy in or out whole, all of its settings with it,
+        and is the best combination of them, for up to ten policies that set what the check reads; past ten, each
+        setting is bounded on its own as above, which can only leave a check without an answer. Each such policy, and the setting rows that name no policy in
         the list as one group, is worked out on its own as well (-OnlyUnknown, every other one left out as the
         provider's own facts leave it), so that a check names only the policies that bear on it. Those passes
         do not stream the per-device files again (-DeviceState): what they give does not turn on whom a policy reaches,
@@ -104,10 +107,11 @@ function Get-PostureEndpointFact {
     $techKnown = $platformsKnown -and (Test-PostureRowPresent @(& $rows $catalog) 'Technologies')
     $flags = { param($Policy) @(([string](Get-PostureValue $Policy 'Technologies')) -split '\s*,\s*' | Where-Object { $_ }) }
     # An assigned policy of the template family on the platform (a word of Platforms), with every technology named.
+    # -Among: the policies to look in, the credited ones less those a combination leaves out (EP-005, below).
     $assignedOf = {
-        param([string] $Family, [string] $Platform, [string[]] $Technologies = @())
+        param([string] $Family, [string] $Platform, [string[]] $Technologies = @(), [object[]] $Among = $assigned)
         if (-not $platformsKnown -or ($Technologies.Count -gt 0 -and -not $techKnown)) { return $null }
-        foreach ($p in $assigned) {
+        foreach ($p in $Among) {
             if ([string](Get-PostureValue $p 'TemplateFamily') -ne $Family -or [string](Get-PostureValue $p 'Platforms') -notmatch "(?i)\b$Platform\b") { continue }
             $has = & $flags $p
             if (-not @($Technologies | Where-Object { $_ -notin $has }).Count) { return $true }
@@ -300,24 +304,48 @@ function Get-PostureEndpointFact {
             @(@($Settings | Where-Object { $label = $_[0]; $_[1] -eq $false -and @($here | Where-Object { $_.label -eq $label }).Count -eq 0 } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'not set in any assigned Windows policy' } }) +
                 @($here | ForEach-Object { [ordered]@{ name = $_.label; detail = "the policy $($_.policy) turns it off or sets it lower than this check asks" } }))
         }
-        # schedulescanday: 0 is every day, 1 to 7 a weekday, 8 never. tamperprotection_options 0 is enabled.
-        $facts.avRealTime = & $everyAv 'EP-005' 'defender_allowrealtimemonitoring$' (& $choice '_1$') 'real-time protection'
-        $facts.avCloudProtection = & $everyAv 'EP-005' 'defender_allowcloudprotection$' (& $choice '_1$') 'cloud-delivered protection'
-        $facts.avPua = & $everyAv 'EP-005' 'defender_puaprotection$' (& $choice '_1$') 'PUA protection block'
-        $facts.avSampleSubmission = & $everyAv 'EP-005' 'defender_submitsamplesconsent$' (& $choice '_(1|3)$') 'automatic sample submission'
-        $facts.avScheduledScan = & $everyAv 'EP-005' 'defender_schedulescanday$' (& $choice '_([0-7])$') 'scheduled scan day'
-        $affected.avGaps = @(& $avList 'EP-005' @(@('real-time protection', $facts.avRealTime), @('cloud-delivered protection', $facts.avCloudProtection), @('PUA protection block', $facts.avPua), @('automatic sample submission', $facts.avSampleSubmission), @('scheduled scan day', $facts.avScheduledScan)))
-        $facts.tamperProtection = & $hasWin 'tamperprotection' '_0$'
-        $facts.avArchiveScanning = & $everyAv 'EP-026' 'defender_allowarchivescanning$' (& $choice '_1$') 'archives'
-        $facts.avEmailScanning = & $everyAv 'EP-026' 'defender_allowemailscanning$' (& $choice '_1$') 'email'
-        $facts.avScriptScanning = & $everyAv 'EP-026' 'defender_allowscriptscanning$' (& $choice '_1$') 'scripts'
-        $facts.avRemovableDriveScanning = & $everyAv 'EP-026' 'defender_allowfullscanremovabledrivescanning$' (& $choice '_1$') 'removable drives in a full scan'
-        $facts.avNetworkFileScanning = & $everyAv 'EP-026' 'defender_allowscanningnetworkfiles$' (& $choice '_1$') 'files on the network'
-        $affected.avScanGaps = @(& $avList 'EP-026' @(@('archives', $facts.avArchiveScanning), @('email', $facts.avEmailScanning), @('scripts', $facts.avScriptScanning), @('removable drives in a full scan', $facts.avRemovableDriveScanning), @('files on the network', $facts.avNetworkFileScanning)))
-        $facts.avBehaviorMonitoring = & $everyAv 'EP-027' 'defender_allowbehaviormonitoring$' (& $choice '_1$') 'behaviour monitoring'
+        # The choices of EP-005, EP-026 and EP-027, each a fact of its check: the fact, the setting, the values the check
+        # accepts and the name the list gives it. schedulescanday: 0 is every day, 1 to 7 a weekday, 8 never.
         # realtimescandirection: 0 is both directions, 1 incoming files only, 2 outgoing only.
-        $facts.avBothDirections = & $everyAv 'EP-027' 'defender_realtimescandirection$' (& $choice '_0$') 'scanning in both directions'
-        $affected.avWatchGaps = @(& $avList 'EP-027' @(@('behaviour monitoring', $facts.avBehaviorMonitoring), @('scanning in both directions', $facts.avBothDirections)))
+        $avChoices = [ordered]@{
+            'EP-005' = @(
+                @('avRealTime', 'defender_allowrealtimemonitoring$', '_1$', 'real-time protection'),
+                @('avCloudProtection', 'defender_allowcloudprotection$', '_1$', 'cloud-delivered protection'),
+                @('avPua', 'defender_puaprotection$', '_1$', 'PUA protection block'),
+                @('avSampleSubmission', 'defender_submitsamplesconsent$', '_(1|3)$', 'automatic sample submission'),
+                @('avScheduledScan', 'defender_schedulescanday$', '_([0-7])$', 'scheduled scan day')
+            )
+            'EP-026' = @(
+                @('avArchiveScanning', 'defender_allowarchivescanning$', '_1$', 'archives'),
+                @('avEmailScanning', 'defender_allowemailscanning$', '_1$', 'email'),
+                @('avScriptScanning', 'defender_allowscriptscanning$', '_1$', 'scripts'),
+                @('avRemovableDriveScanning', 'defender_allowfullscanremovabledrivescanning$', '_1$', 'removable drives in a full scan'),
+                @('avNetworkFileScanning', 'defender_allowscanningnetworkfiles$', '_1$', 'files on the network')
+            )
+            'EP-027' = @(
+                @('avBehaviorMonitoring', 'defender_allowbehaviormonitoring$', '_1$', 'behaviour monitoring'),
+                @('avBothDirections', 'defender_realtimescandirection$', '_0$', 'scanning in both directions')
+            )
+        }
+        # The facts of one of those checks, from the rows given as $everyAv takes them.
+        $avChoiceFacts = {
+            param([string] $Check, [object[]] $From = $win, [object[]] $Against = $winAny, [switch] $Quiet)
+            $f = [ordered]@{}
+            foreach ($s in $avChoices[$Check]) { $f[$s[0]] = & $everyAv $Check $s[1] (& $choice $s[2]) $s[3] -From $From -Against $Against -Quiet:$Quiet }
+            $f
+        }
+        # Each choice's fact, and what to list for the check.
+        $avChoiceTake = {
+            param([string] $Check)
+            $f = & $avChoiceFacts $Check
+            foreach ($k in @($f.get_Keys())) { $facts[$k] = $f[$k] }
+            @(& $avList $Check @($avChoices[$Check] | ForEach-Object { , @($_[3], $facts[$_[0]]) }))
+        }
+        $affected.avGaps = @(& $avChoiceTake 'EP-005')
+        # tamperprotection_options 0 is enabled.
+        $facts.tamperProtection = & $hasWin 'tamperprotection' '_0$'
+        $affected.avScanGaps = @(& $avChoiceTake 'EP-026')
+        $affected.avWatchGaps = @(& $avChoiceTake 'EP-027')
         # cloudblocklevel: 0 is the default, 2 High, 4 High Plus, 6 zero tolerance.
         # Numbers (a timeout in seconds, an interval in hours, days of retention): the weakest value a policy whose
         # devices get it sets is the one judged, and none set by a policy that reaches somebody reads as 0, which no
@@ -384,28 +412,51 @@ function Get-PostureEndpointFact {
         $quarantine = & $avNumberFacts['EP-031'] $win $winAny @(& $bestUnknown 'defender_daystoretaincleanedmalware$' { param($Offered) if ($Offered -contains 0) { 0 } else { ($Offered | Measure-Object -Maximum).Maximum } })
         $facts.avQuarantineKeptForever = $quarantine.avQuarantineKeptForever; $facts.avQuarantineDays = $quarantine.avQuarantineDays
         $affected.avQuarantineShort = @(& $short 'defender_daystoretaincleanedmalware$' 'days to retain cleaned malware' { param($n) $n -eq 0 -or $n -ge [int]$t.minQuarantineDays })
-        # The best case of these three checks takes each policy whose reach is not known in or out whole: one that turns
-        # the check before a scan on and sets an interval of 0 brings both or neither. Bounded setting by setting, as
-        # above, the best case would take the check and leave the 0 out, and pass where no real combination does. So
-        # every combination of the policies that set the check's settings is tried, and the facts of the first that
-        # meets the check (as its pass expression in checks/endpoint.json reads them) are the best case; with none that
-        # does, the first with no answer; with none of either, every combination fails. The combinations double with
-        # each policy, so past $combineAtMost policies setting the check's settings (1024 combinations) the bounds
-        # above stand: they never give an answer a combination contradicts, only fewer answers. A policy that reaches
-        # only a Configuration Manager collection does no better for a check than one left out, so in or out is
-        # enough. $avMeets has to say what the check's pass expression says, or the best case is not the best.
+        # The best case of these checks takes each policy whose reach is not known in or out whole: one that turns the
+        # check before a scan on and sets an interval of 0 brings both or neither, and one that turns behaviour
+        # monitoring on and scans incoming files only brings both or neither. Bounded setting by setting, as above (and
+        # as $everyAv does in the best case, where what an unknown policy turns off does not count), the best case
+        # would take the good setting and leave the other out, and pass where no real combination does. So every
+        # combination of the policies that set the check's settings is tried, and the facts of the first that meets the
+        # check (as its pass expression in checks/endpoint.json reads them) are the best case; with none that does, the
+        # first with no answer; with none of either, every combination fails. On EP-005 a policy left out of a
+        # combination is no antivirus policy of the endpoint security kind either. The combinations double with each
+        # policy, so past $combineAtMost policies setting the check's settings (1024 combinations) the bounds above
+        # stand: they never give an answer a combination contradicts, only fewer answers. A policy that reaches only a
+        # Configuration Manager collection does no better for a check than one left out, so in or out is enough.
+        # $avMeets has to say what the check's pass expression says, or the best case is not the best.
         $combineAtMost = 10
-        $both = { param($A, $B) if (($A -is [bool] -and -not $A) -or ($B -is [bool] -and -not $B)) { $false } elseif ($null -eq $A -or $null -eq $B) { $null } else { [bool]$A -and [bool]$B } }
-        $either = { param($A, $B) if (($A -is [bool] -and $A) -or ($B -is [bool] -and $B)) { $true } elseif ($null -eq $A -or $null -eq $B) { $null } else { $false } }
-        $within = { param($N, $Low, $High) if ($null -eq $N) { $null } else { $N -ge $Low -and $N -le $High } }
+        $avBoth = { param($A, $B) if (($A -is [bool] -and -not $A) -or ($B -is [bool] -and -not $B)) { $false } elseif ($null -eq $A -or $null -eq $B) { $null } else { [bool]$A -and [bool]$B } }
+        $avEither = { param($A, $B) if (($A -is [bool] -and $A) -or ($B -is [bool] -and $B)) { $true } elseif ($null -eq $A -or $null -eq $B) { $null } else { $false } }
+        $avWithin = { param($N, $Low, $High) if ($null -eq $N) { $null } else { $N -ge $Low -and $N -le $High } }
+        $avAll = { param([object[]] $Values) $r = $true; foreach ($x in $Values) { $r = & $avBoth $r $x }; $r }
         $avMeets = @{
-            'EP-028' = { param($F) & $both $F.avCloudBlockHigh (& $within $F.avCloudTimeoutSeconds ([int]$t.minCloudTimeoutSeconds) ([int]::MaxValue)) }
-            'EP-029' = { param($F) & $both $F.avSignaturesBeforeScan (& $within $F.avSignatureIntervalHours 1 ([int]$t.maxSignatureIntervalHours)) }
-            'EP-031' = { param($F) & $either $F.avQuarantineKeptForever (& $within $F.avQuarantineDays ([int]$t.minQuarantineDays) ([int]::MaxValue)) }
+            'EP-005' = { param($F) & $avAll @($F.avPolicyAssigned, $F.avRealTime, $F.avCloudProtection, $F.avPua, $F.avSampleSubmission, $F.avScheduledScan) }
+            'EP-026' = { param($F) & $avAll @($F.avArchiveScanning, $F.avEmailScanning, $F.avScriptScanning, $F.avRemovableDriveScanning, $F.avNetworkFileScanning) }
+            'EP-027' = { param($F) & $avBoth $F.avBehaviorMonitoring $F.avBothDirections }
+            'EP-028' = { param($F) & $avBoth $F.avCloudBlockHigh (& $avWithin $F.avCloudTimeoutSeconds ([int]$t.minCloudTimeoutSeconds) ([int]::MaxValue)) }
+            'EP-029' = { param($F) & $avBoth $F.avSignaturesBeforeScan (& $avWithin $F.avSignatureIntervalHours 1 ([int]$t.maxSignatureIntervalHours)) }
+            'EP-031' = { param($F) & $avEither $F.avQuarantineKeptForever (& $avWithin $F.avQuarantineDays ([int]$t.minQuarantineDays) ([int]::MaxValue)) }
+        }
+        # The settings each check reads, and its facts from the rows given; $Out names the policies a combination
+        # leaves out. On EP-005, the antivirus policy of the endpoint security kind is asked for among the policies
+        # credited less those.
+        $avCombinedIds = @{}
+        foreach ($check in @($avChoices.get_Keys())) { $avCombinedIds[$check] = "($(@($avChoices[$check] | ForEach-Object { $_[1] }) -join '|'))" }
+        foreach ($check in @($avNumberIds.get_Keys())) { $avCombinedIds[$check] = $avNumberIds[$check] }
+        $avCombinedFacts = {
+            param([string] $Check, [object[]] $From, [object[]] $Against, [string[]] $Out)
+            if ($avNumberFacts.ContainsKey($Check)) { return (& $avNumberFacts[$Check] $From $Against -Quiet) }
+            $f = & $avChoiceFacts $Check $From $Against -Quiet
+            if ($Check -eq 'EP-005') {
+                $kept = @($assigned | Where-Object { [string](Get-PostureValue $_ 'Id') -notin $Out })
+                $f.avPolicyAssigned = & $assignedOf 'endpointSecurityAntivirus' 'windows10' @('mdm', 'microsoftSense') -Among $kept
+            }
+            $f
         }
         if ($UnknownReachAs -eq 'Credit') {
-            foreach ($check in 'EP-028', 'EP-029', 'EP-031') {
-                $pattern = $avNumberIds[$check]
+            foreach ($check in 'EP-005', 'EP-026', 'EP-027', 'EP-028', 'EP-029', 'EP-031') {
+                $pattern = $avCombinedIds[$check]
                 # One group per policy; a row that names no policy is a group of its own, since it may be any.
                 $groups = [ordered]@{}; $at = 0
                 foreach ($r in $winUnknown) {
@@ -418,12 +469,15 @@ function Get-PostureEndpointFact {
                 }
                 if ($groups.get_Count() -eq 0 -or $groups.get_Count() -gt $combineAtMost) { continue }
                 $sets = @($groups.get_Values())
+                # The policy each group is, for $Out (a row that names no policy is none).
+                $setPolicy = @($groups.get_Keys() | ForEach-Object { if ($_ -like 'policy *') { $_.Substring(7) } else { '' } })
                 $knownFrom = @($win | Where-Object { (& $rowReach $_) -ne 'unknown' -and [string](Get-PostureValue $_ 'SettingDefinitionId') -match $pattern })
                 $knownAgainst = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $pattern })
                 $met = $null; $open = $null; $first = $null
                 for ($mask = 0; $mask -lt (1 -shl $sets.Count); $mask++) {
                     $in = @(for ($g = 0; $g -lt $sets.Count; $g++) { if ($mask -band (1 -shl $g)) { $sets[$g] } })
-                    $f = & $avNumberFacts[$check] @($knownFrom + $in) @($knownAgainst + $in) -Quiet
+                    $out = @(for ($g = 0; $g -lt $sets.Count; $g++) { if (-not ($mask -band (1 -shl $g)) -and $setPolicy[$g]) { $setPolicy[$g] } })
+                    $f = & $avCombinedFacts $check @($knownFrom + $in) @($knownAgainst + $in) $out
                     if ($null -eq $first) { $first = $f }
                     $meets = & $avMeets[$check] $f
                     if ($meets -eq $true) { $met = $f; break }

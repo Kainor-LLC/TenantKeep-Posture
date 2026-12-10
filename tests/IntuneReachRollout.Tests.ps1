@@ -226,6 +226,102 @@ Describe 'Policies that bear on a check only together (EP-002)' {
         $by['EP-002'].status | Should -Be 'notEvaluated' -Because $by['EP-002'].reason
         foreach ($name in 'Policy u1', 'Policy u2', 'Policy u3') { $by['EP-002'].reason | Should -Match $name -Because 'the answer turns on u3 alone, and on u1 and u2 together' }
     }
+
+    # The same fact, changed by one source alone and to another value by the sources together: u3 alone makes n 2, and
+    # all three together make it 3, which none gives alone, so u1 and u2 bear on it together. Results are the best case
+    # and the worst, in that order.
+    It 'names every source when the results together give a fact a value no source gives it alone' {
+        $named = InModuleScope TenantKeep.Posture {
+            $check = @{ id = 'EP-900'; pass = 'facts.n >= thresholds.minN' }
+            $own = @{ available = $true; facts = @{ n = 1 } }
+            $result = { param($N) @{ available = $true; facts = @{ n = $N } } }
+            $sources = @(
+                @{ name = 'u1'; results = @((& $result 1), (& $result 1)) }
+                @{ name = 'u2'; results = @((& $result 1), (& $result 1)) }
+                @{ name = 'u3'; results = @((& $result 2), (& $result 1)) }
+            )
+            @{
+                together = @((Get-PostureAlternativeSource -Check $check -Facts $own -Sources $sources -Combined @((& $result 3), (& $result 1))).name)
+                same     = @((Get-PostureAlternativeSource -Check $check -Facts $own -Sources $sources -Combined @((& $result 2), (& $result 1))).name)
+                worst    = @((Get-PostureAlternativeSource -Check $check -Facts $own -Sources $sources -Combined @((& $result 2), (& $result 2))).name)
+            }
+        }
+        $named.together | Should -Be @('u1', 'u2', 'u3') -Because 'n is 3 only with every source counted'
+        $named.same | Should -Be @('u3') -Because 'together the sources give n the value u3 gives it alone'
+        $named.worst | Should -Be @('u1', 'u2', 'u3') -Because 'in the worst case no source alone makes n 2'
+    }
+
+    # Two sources that each add to the same count and the same list, beside a third that changes neither: together the
+    # count and the list are what the two make them alone, added up, so the third is not named.
+    It 'names only the sources that each add to a count or a list, and not one that changes neither' {
+        $named = InModuleScope TenantKeep.Posture {
+            $check = @{ id = 'EP-901'; pass = 'facts.n == 0'; affected = 'facts.items' }
+            $result = { param([int] $N, [string[]] $Items) @{ available = $true; facts = @{ n = $N }; affected = @{ items = @($Items | ForEach-Object { [ordered]@{ name = $_ } }) } } }
+            $own = & $result 1 @('k')
+            $sources = @(
+                @{ name = 'u1'; results = @((& $result 1 @('k')), (& $result 2 @('k', 'x'))) }
+                @{ name = 'u2'; results = @((& $result 1 @('k')), (& $result 2 @('k', 'y'))) }
+                @{ name = 'u3'; results = @((& $result 1 @('k')), (& $result 1 @('k'))) }
+            )
+            # The best case: u1 and u2 each take k off the list; together it is empty.
+            $lose = @(
+                @{ name = 'u1'; results = @((& $result 1 @()), (& $result 1 @('k'))) }
+                @{ name = 'u2'; results = @((& $result 1 @()), (& $result 1 @('k'))) }
+                @{ name = 'u3'; results = @((& $result 1 @('k')), (& $result 1 @('k'))) }
+            )
+            @{
+                added    = @((Get-PostureAlternativeSource -Check $check -Facts $own -Sources $sources -Combined @((& $result 1 @('k')), (& $result 3 @('k', 'x', 'y')))).name)
+                lost     = @((Get-PostureAlternativeSource -Check $check -Facts $own -Sources $lose -Combined @((& $result 1 @()), (& $result 1 @('k')))).name)
+                stranger = @((Get-PostureAlternativeSource -Check $check -Facts $own -Sources $sources -Combined @((& $result 1 @('k')), (& $result 3 @('k', 'x', 'z')))).name)
+                more     = @((Get-PostureAlternativeSource -Check $check -Facts $own -Sources $sources -Combined @((& $result 1 @('k')), (& $result 4 @('k', 'x', 'y')))).name)
+            }
+        }
+        $named.added | Should -Be @('u1', 'u2') -Because 'u1 adds x and one to n, u2 adds y and one to n'
+        $named.lost | Should -Be @('u1', 'u2') -Because 'each takes k off alone'
+        $named.stranger | Should -Be @('u1', 'u2', 'u3') -Because 'no source adds z alone'
+        $named.more | Should -Be @('u1', 'u2', 'u3') -Because 'n grows by three together and by two in the sources alone'
+    }
+
+    # The case the round-1 review found: u1 turns archive scanning off and u2 email scanning off, so EP-026's list
+    # gains both together; u3 sets network protection, which is EP-007's.
+    It 'names on EP-026 the two policies that each turn a scan off, and not one that sets network protection' {
+        $def = { param([string] $Id, [string] $Name, [string] $Value) & $script:Row $Id "device_vendor_msft_policy_config_defender_$Name" "device_vendor_msft_policy_config_defender_$($Name)_$Value" }
+        $scans = 'allowarchivescanning', 'allowemailscanning', 'allowscriptscanning', 'allowfullscanremovabledrivescanning', 'allowscanningnetworkfiles'
+        $settings = @(@($scans | ForEach-Object { & $def 'a' $_ '1' }) + @((& $def 'u1' 'allowarchivescanning' '0'), (& $def 'u2' 'allowemailscanning' '0'), (& $def 'u3' 'enablenetworkprotection' '1')))
+        $by = & $script:Judge @((& $script:Pol 'a'), (& $script:Pol 'u1' $null), (& $script:Pol 'u2' $null), (& $script:Pol 'u3' $null)) $settings -Domain endpoint
+        $by['EP-026'].status | Should -Be 'notEvaluated' -Because $by['EP-026'].reason
+        $by['EP-026'].reason | Should -Match '\(Policy u1, Policy u2\)'
+        $by['EP-026'].reason | Should -Not -Match 'Policy u3'
+    }
+
+    # A count of distinct things: fw and fw2 are both firewall policies, so together with asr they add two families to
+    # DEV-010's count, not three. laps is a family DEV-010 does not count, and misc is of no family.
+    It 'names on DEV-010 the policies that each add a family, when two add the same one, and not the others' {
+        $policies = @(
+            (& $script:Pol 'av' 1 @('group') 'endpointSecurityAntivirus')
+            (& $script:Pol 'disk' 1 @('group') 'endpointSecurityDiskEncryption')
+            (& $script:Pol 'edr' 1 @('group') 'endpointSecurityEndpointDetectionAndResponse')
+            (& $script:Pol 'fw' 1 'gone' 'endpointSecurityFirewall')
+            (& $script:Pol 'fw2' 1 'gone' 'endpointSecurityFirewall')
+            (& $script:Pol 'asr' 1 'gone' 'endpointSecurityAttackSurfaceReduction')
+            (& $script:Pol 'laps' 1 'gone' 'endpointSecurityAccountProtection' 'Local admin password solution (Windows LAPS)')
+            (& $script:Pol 'misc' 1 'gone')
+        )
+        $by = & $script:Judge $policies @() -Domain devices
+        $by['DEV-010'].status | Should -Be 'notEvaluated' -Because $by['DEV-010'].reason
+        $by['DEV-010'].reason | Should -Match '\(Policy fw, Policy fw2, Policy asr\)'
+        $by['DEV-010'].reason | Should -Not -Match 'Policy laps|Policy misc'
+    }
+
+    # The same in the experience domain: u1 and u2 each turn Edge sign-in off, which adds one to UX-002's count and a
+    # name to its list; u3 sets OneDrive sign-in, which is UX-001's.
+    It 'names on UX-002 the two policies that each turn Edge sign-in off, and not the OneDrive one' {
+        $by = & $script:Judge @((& $script:Pol 'a'), (& $script:Pol 'u1' $null), (& $script:Pol 'u2' $null), (& $script:Pol 'u3' $null)) @((& $script:Unread 'a'), (& $script:EdgeOff 'u1'), (& $script:EdgeOff 'u2'), (& $script:OneDriveOn 'u3' @('silentaccountconfig'))) -Domain experience
+        $by['UX-002'].status | Should -Be 'notEvaluated' -Because $by['UX-002'].reason
+        $by['UX-002'].reason | Should -Match 'Policy u1'
+        $by['UX-002'].reason | Should -Match 'Policy u2'
+        $by['UX-002'].reason | Should -Not -Match 'Policy u3'
+    }
 }
 
 Describe 'The per-device files, streamed once per evaluation of the endpoint domain' {
@@ -246,21 +342,24 @@ Describe 'The per-device files, streamed once per evaluation of the endpoint dom
         }
         # Three sources whose reach is not known: two policies and a row that names no policy in the list.
         $script:ThreeUnknown = {
-            & $script:Folder @((& $script:Pol 'a'), (& $script:Pol 'u' $null), (& $script:Pol 'v' $null)) @((& $script:MergeSet 'a' '_0'), (& $script:MergeSet 'u' '_0'), (& $script:Unread 'v'), (& $script:Unread 'stray')) $script:DeviceFiles
+            param([hashtable] $Files = $script:DeviceFiles)
+            & $script:Folder @((& $script:Pol 'a'), (& $script:Pol 'u' $null), (& $script:Pol 'v' $null)) @((& $script:MergeSet 'a' '_0'), (& $script:MergeSet 'u' '_0'), (& $script:Unread 'v'), (& $script:Unread 'stray')) $Files
         }
         $script:DeviceFacts = @('mdeDevices', 'mdeOnboarded', 'mdeFleet', 'mdeOnboardedPct', 'mdeSensorUnhealthy', 'avDevicesReporting', 'avNotActive', 'avSignatureOutOfDate')
     }
 
     It 'reads each per-device file once, however many policies do not say whom they reach' {
         $dir = & $script:ThreeUnknown
+        # The mock says each file was there (and empty), so the Intune device list, read only after Defender's, is read too.
         $counts = InModuleScope TenantKeep.Posture -Parameters @{ Dir = $dir } {
             param($Dir)
             $script:DeviceReads = @{}
-            Mock Read-PostureEvidenceRow -ParameterFilter { $Name -in 'def-01-devices', '09-intune-managed-devices', 'def-02-av-state' } -MockWith { $script:DeviceReads[$Name] = 1 + [int]$script:DeviceReads[$Name]; $false }
+            Mock Read-PostureEvidenceRow -ParameterFilter { $Name -in 'def-01-devices', '09-intune-managed-devices', 'def-02-av-state' } -MockWith { $script:DeviceReads[$Name] = 1 + [int]$script:DeviceReads[$Name]; $true }
             $null = Get-PostureEndpointFact -Evidence $Dir
             $script:DeviceReads
         }
         $counts['def-01-devices'] | Should -Be 1
+        $counts['09-intune-managed-devices'] | Should -Be 1
         $counts['def-02-av-state'] | Should -Be 1
     }
 
@@ -271,10 +370,30 @@ Describe 'The per-device files, streamed once per evaluation of the endpoint dom
         $r.facts.avNotActive | Should -Be 1
         $all = @(@($r.alternatives.results) + @($r.alternatives.sources | ForEach-Object { $_.results }))
         $all.Count | Should -Be 8 -Because 'two results for the whole and two for each of three sources'
+        foreach ($k in 'devicesNotOnboarded', 'mdeSensorUnhealthy', 'avNotActive') { $r.affectedCounts[$k] | Should -Be 1 -Because $k }
         foreach ($alt in $all) {
             foreach ($k in $script:DeviceFacts) { $alt.facts[$k] | Should -Be $r.facts[$k] -Because $k }
             @($alt.affected.devicesNotOnboarded.name) | Should -Be @('pc3')
             @($alt.affected.avNotActive.name) | Should -Be @('pc2')
+            foreach ($k in 'devicesNotOnboarded', 'mdeSensorUnhealthy', 'avNotActive') { $alt.affectedCounts[$k] | Should -Be 1 -Because "$k is carried" }
+        }
+    }
+
+    It 'carries a ruling the per-device files gave into every alternative' {
+        # An Intune device that does not say what it runs: EP-019 has no answer, whoever the policies reach.
+        $files = @{}; foreach ($k in $script:DeviceFiles.Keys) { $files[$k] = $script:DeviceFiles[$k] }
+        $files['09-intune-managed-devices'] = @(@($script:DeviceFiles['09-intune-managed-devices']) + @(, [ordered]@{ DeviceName = 'pc4'; AzureAdDeviceId = 'aad4' }))
+        $dir = & $script:ThreeUnknown $files
+        $r = InModuleScope TenantKeep.Posture -Parameters @{ Dir = $dir } { param($Dir) Get-PostureEndpointFact -Evidence $Dir }
+        $r.notEvaluated['EP-019'] | Should -Match '^1 row\(s\) of 09-intune-managed-devices do not say'
+        $r.facts.Contains('mdeOnboardedPct') | Should -BeFalse
+        $all = @(@($r.alternatives.results) + @($r.alternatives.sources | ForEach-Object { $_.results }))
+        $all.Count | Should -Be 8
+        foreach ($alt in $all) {
+            $alt.notEvaluated['EP-019'] | Should -Be $r.notEvaluated['EP-019'] -Because 'the ruling is carried'
+            $alt.facts.Contains('mdeOnboardedPct') | Should -BeFalse -Because 'an alternative adds no fact the first pass did not find'
+            $alt.affectedCounts['mdeSensorUnhealthy'] | Should -Be 1
+            $alt.affectedCounts.Contains('devicesNotOnboarded') | Should -BeFalse
         }
     }
 }
