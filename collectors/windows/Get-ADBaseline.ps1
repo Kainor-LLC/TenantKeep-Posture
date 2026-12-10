@@ -91,6 +91,10 @@ function Invoke-Step {
 }
 $fileTime = { param($v) if ($v -and $v -gt 0) { [DateTime]::FromFileTimeUtc($v).ToString('o') } else { $null } }
 $iso = { param($d) if ($d) { ([datetime]$d).ToUniversalTime().ToString('o') } else { $null } }
+# An age in whole days, rounded up, and null with no date. The checks hold every age to a limit (an admin password
+# over 365 days, krbtgt over 180, the Seamless SSO key over 30): a password 180 days and a few hours old is past 180
+# days, and [int] alone would round it to 180.
+$ageDays = { param($d) if ($d) { [int][Math]::Ceiling(($now - ([datetime]$d).ToUniversalTime()).TotalDays) } else { $null } }
 
 Start-Transcript -Path (Join-Path $out 'transcript.txt') -Append | Out-Null
 try {
@@ -182,20 +186,19 @@ try {
         $protected = @{}
         try { foreach ($m in @(Get-ADGroupMember -Identity 'Protected Users' -Recursive @srv)) { $protected[$m.DistinguishedName] = $true } } catch { Write-Verbose 'Protected Users not readable.' }
         Get-ADUser -LDAPFilter '(adminCount=1)' -Properties adminCount, PasswordLastSet, Enabled, ServicePrincipalName, AccountNotDelegated, mail, LastLogonTimestamp, PasswordNeverExpires, SmartcardLogonRequired @srv | ForEach-Object {
-            [ordered]@{ SamAccountName = $_.SamAccountName; Name = $_.Name; Enabled = $_.Enabled; PasswordLastSet = (& $iso $_.PasswordLastSet); PasswordAgeDays = $(if ($_.PasswordLastSet) { [int]($now - $_.PasswordLastSet.ToUniversalTime()).TotalDays } else { $null }); HasSpn = (@($_.ServicePrincipalName).Count -gt 0); AccountNotDelegated = [bool]$_.AccountNotDelegated; InProtectedUsers = $protected.ContainsKey($_.DistinguishedName); HasMailbox = [bool]$_.mail; LastLogon = (& $fileTime $_.LastLogonTimestamp); PasswordNeverExpires = [bool]$_.PasswordNeverExpires; SmartcardRequired = [bool]$_.SmartcardLogonRequired }
+            [ordered]@{ SamAccountName = $_.SamAccountName; Name = $_.Name; Enabled = $_.Enabled; PasswordLastSet = (& $iso $_.PasswordLastSet); PasswordAgeDays = (& $ageDays $_.PasswordLastSet); HasSpn = (@($_.ServicePrincipalName).Count -gt 0); AccountNotDelegated = [bool]$_.AccountNotDelegated; InProtectedUsers = $protected.ContainsKey($_.DistinguishedName); HasMailbox = [bool]$_.mail; LastLogon = (& $fileTime $_.LastLogonTimestamp); PasswordNeverExpires = [bool]$_.PasswordNeverExpires; SmartcardRequired = [bool]$_.SmartcardLogonRequired }
         } | Save-Evidence -Name 'ad-03-admin-accounts' -Csv
     }
 
     Invoke-Step 'krbtgt and built-in accounts' {
-        # The krbtgt password age is rounded up: HY-014 fails an age above its window, and a password 180 days and a few
-        # hours old is past 180 days. [int] alone would round it to 180.
+        # The ages are rounded up by $ageDays: HY-014 fails a krbtgt password age above its window.
         $krbtgt = Get-ADUser -Identity krbtgt -Properties PasswordLastSet, userAccountControl @srv
         $rid500 = Get-ADUser -Identity "$($domain.DomainSID)-500" -Properties Enabled, PasswordLastSet, LastLogonTimestamp @srv
         $guest = Get-ADUser -Identity "$($domain.DomainSID)-501" -Properties Enabled @srv
         [ordered]@{
-            KrbtgtPasswordLastSet = (& $iso $krbtgt.PasswordLastSet); KrbtgtPasswordAgeDays = [int][Math]::Ceiling(($now - $krbtgt.PasswordLastSet.ToUniversalTime()).TotalDays)
+            KrbtgtPasswordLastSet = (& $iso $krbtgt.PasswordLastSet); KrbtgtPasswordAgeDays = (& $ageDays $krbtgt.PasswordLastSet)
             KrbtgtUserAccountControl = $(if ($null -ne $krbtgt.userAccountControl) { [int]$krbtgt.userAccountControl } else { $null })
-            BuiltinAdministratorEnabled = [bool]$rid500.Enabled; BuiltinAdministratorName = $rid500.SamAccountName; BuiltinAdministratorLastLogon = (& $fileTime $rid500.LastLogonTimestamp); BuiltinAdministratorPasswordAgeDays = $(if ($rid500.PasswordLastSet) { [int]($now - $rid500.PasswordLastSet.ToUniversalTime()).TotalDays } else { $null })
+            BuiltinAdministratorEnabled = [bool]$rid500.Enabled; BuiltinAdministratorName = $rid500.SamAccountName; BuiltinAdministratorLastLogon = (& $fileTime $rid500.LastLogonTimestamp); BuiltinAdministratorPasswordAgeDays = (& $ageDays $rid500.PasswordLastSet)
             GuestEnabled = [bool]$guest.Enabled
         } | Save-Evidence -Name 'ad-04-builtin-accounts' -Single
     }
@@ -214,7 +217,7 @@ try {
     Invoke-Step 'Kerberoastable and AS-REP roastable accounts' {
         Get-ADUser -LDAPFilter '(&(servicePrincipalName=*)(!(samAccountName=krbtgt)))' -Properties ServicePrincipalName, PasswordLastSet, 'msDS-SupportedEncryptionTypes', Enabled, adminCount @srv | ForEach-Object {
             $enc = [int]$(if ($null -ne $_.'msDS-SupportedEncryptionTypes') { $_.'msDS-SupportedEncryptionTypes' } else { 0 })
-            [ordered]@{ SamAccountName = $_.SamAccountName; Enabled = $_.Enabled; Spns = @($_.ServicePrincipalName).Count; PasswordAgeDays = $(if ($_.PasswordLastSet) { [int]($now - $_.PasswordLastSet.ToUniversalTime()).TotalDays } else { $null }); SupportedEncryptionTypes = $enc; AesOnly = (($enc -band 0x18) -ne 0 -and ($enc -band 0x7) -eq 0); Privileged = ([int]$(if ($null -ne $_.adminCount) { $_.adminCount } else { 0 }) -eq 1) }
+            [ordered]@{ SamAccountName = $_.SamAccountName; Enabled = $_.Enabled; Spns = @($_.ServicePrincipalName).Count; PasswordAgeDays = (& $ageDays $_.PasswordLastSet); SupportedEncryptionTypes = $enc; AesOnly = (($enc -band 0x18) -ne 0 -and ($enc -band 0x7) -eq 0); Privileged = ([int]$(if ($null -ne $_.adminCount) { $_.adminCount } else { 0 }) -eq 1) }
         } | Save-Evidence -Name 'ad-05-kerberoastable' -Csv
         Get-ADUser -LDAPFilter '(userAccountControl:1.2.840.113556.1.4.803:=4194304)' -Properties Enabled, PasswordLastSet @srv | ForEach-Object { [ordered]@{ SamAccountName = $_.SamAccountName; Enabled = $_.Enabled; PasswordLastSet = (& $iso $_.PasswordLastSet) } } | Save-Evidence -Name 'ad-05-asrep-roastable' -Csv
         $gmsa = @(Get-ADServiceAccount -Filter * @srv).Count
@@ -344,7 +347,7 @@ try {
         $kerb = Get-ADComputer -LDAPFilter '(sAMAccountName=AzureADKerberos$)' -Properties PasswordLastSet @srv | Select-Object -First 1
         [ordered]@{
             LookedUpBy = 'filter'
-            SeamlessSsoPresent = [bool]$sso; SeamlessSsoKeyAgeDays = $(if ($sso -and $sso.PasswordLastSet) { [int]($now - $sso.PasswordLastSet.ToUniversalTime()).TotalDays } else { $null })
+            SeamlessSsoPresent = [bool]$sso; SeamlessSsoKeyAgeDays = $(if ($sso) { & $ageDays $sso.PasswordLastSet } else { $null })
             CloudKerberosTrustPresent = [bool]$kerb
         } | Save-Evidence -Name 'ad-10-entra-accounts' -Single
     }

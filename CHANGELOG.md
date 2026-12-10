@@ -7,6 +7,10 @@ heading, which GitHub limits to 125,000 characters, so a version with more to sa
 its section and its entries under a heading of their own after it. Dates in the entries are the day the work
 landed on main.
 
+## Unreleased
+
+- The AD collector rounds every password and key age up to whole days, so an age a few hours past a check's limit is past it in the file, and writes no age instead of failing the step when the directory gives no date.
+
 ## 0.4.3-alpha (2026-12-07)
 
 The short version, for someone coming from 0.4.2-alpha.
