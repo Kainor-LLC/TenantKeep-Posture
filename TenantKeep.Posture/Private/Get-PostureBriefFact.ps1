@@ -18,7 +18,8 @@ function Get-PostureBriefFact {
         and not finding one is no answer, since Azure's roles are not in the role assignments. A subscription and Sentinel are held when the Azure read listed one.
         A profile's azure: none is not taken as an answer, since it is also the profile's default: with no subscription
         listed, the subscription is to confirm and marked profileSaysNone, for the brief to ask whether that none is
-        right. Everything else is for the customer to say.
+        right. Everything else is for the customer to say. An answer whose value is also the one New-PostureProfile
+        writes when nobody answers is marked asDefault: the profile does not record whether anyone answered.
 
         A value the evidence does not hold is $null, which the brief writes as not known. Files left from an earlier
         attempt, or read in part, are not counted.
@@ -250,10 +251,14 @@ function Get-PostureBriefFact {
     $thirdParty = $(if ($OrgProfile['thirdParty'] -is [System.Collections.IDictionary]) { $OrgProfile['thirdParty'] } else { @{} })
     $operations = $(if ($OrgProfile['operations'] -is [System.Collections.IDictionary]) { $OrgProfile['operations'] } else { @{} })
     $answers = [System.Collections.Generic.List[object]]::new(); $answerChecks = [ordered]@{}
+    # What New-PostureProfile writes for an answer nobody gave (its defaults, which a first run's -NonInteractive keeps).
+    # The profile does not record whether anyone answered, so a value equal to one of these may be nobody's word
+    # (asDefault). tests/AiBrief.Tests.ps1 holds this list to what New-PostureProfile writes.
+    $unasked = @{ platforms = @('windows'); identityModel = @('cloud-only'); byod = @('mam'); externalCollaboration = @('governed'); copilot = @('none'); azure = @('none') }
     $add = {
         param([string] $Id, [string] $Title, [string] $Why, $Value, [string[]] $Checks, [switch] $CountOnly)
         $said = @($Value | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { if ($_ -is [datetime]) { $_.ToUniversalTime().ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { [string]$_ } })
-        $row = [ordered]@{ id = $Id; title = $Title; why = $Why; state = $(if ($said.Count) { 'given' } else { 'empty' }); value = $(if ($CountOnly -and $said.Count) { "$($said.Count) named" } else { $said -join ', ' }); seen = $null; more = ''; evidence = @() }
+        $row = [ordered]@{ id = $Id; title = $Title; why = $Why; state = $(if ($said.Count) { 'given' } else { 'empty' }); value = $(if ($CountOnly -and $said.Count) { "$($said.Count) named" } else { $said -join ', ' }); seen = $null; more = ''; evidence = @(); asDefault = [bool]($said.Count -and $unasked.ContainsKey($Id) -and (& $same $Id $said $unasked[$Id])) }
         if ($seenIn.Contains($Id) -and (& $usable $Id)) {
             $read = @($seen[$Id] | Where-Object { $_ })
             $row.seen = $(if ($read.Count) { $read -join ', ' } else { 'none' }); $row.evidence = @($seenIn[$Id] | ForEach-Object { "$_.json" })
@@ -327,6 +332,9 @@ function Get-PostureBriefFact {
             requires = @($requires.get_Values()); waits = $waits; hardware = $hardware; projectOf = $projectOf; projectName = $projectName
             size = @(foreach ($s in $size) { [ordered]@{ name = $s[0]; value = $s[1]; evidence = $s[2] } })
             licencesRead = [bool]($skuRows.Count -gt 0); licenceList = $listState
+            # az-01-subscriptions.json is there, whole and not left from an earlier attempt, and was read (it can be,
+            # in a partial or hand-made run, where the run plan says Azure was skipped).
+            azureListRead = [bool]($null -ne (& $load 'az-01-subscriptions'))
         }
         answers = [ordered]@{ profile = @($answers); products = $products; unknownGoals = @($goalSort.unknown); present = [bool]$OrgProfile['present'] }
     }

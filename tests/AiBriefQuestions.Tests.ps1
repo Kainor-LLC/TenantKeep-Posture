@@ -262,8 +262,17 @@ Describe 'The questions, from what the run does not know' {
             $merged = @($q | Where-Object { $_ -match 'The profile says Azure is not used, which is also what it holds before anyone is asked\. Is that right\? If Azure is used, is An Azure subscription in place for this work, and should Azure be collected as well\?' -and $_ -match 'To collect it: ' -and $_ -match 'Resume-PostureRun' })
             $merged.Count | Should -Be 1
             # Everything the collection's own question says: how many checks wait for it, its note, who and how.
+            # The count is said once where the collection's own is the same as that of the checks the question names; a
+            # different one counts other checks too (one that needs an Azure file and no subscription), and stays.
             $row = @($Brief.Model.completion | Where-Object { $_.id -eq 'azure' })[0]
-            $merged[0] | Should -Match "To collect it: $($row.checks) checks wait for the Azure collection\. "
+            $named = [int][regex]::Match($merged[0], '\b(\d+) checks? waits?: ').Groups[1].Value
+            $named | Should -BeGreaterThan 0
+            [regex]::Matches($merged[0], '\b\d+ checks? waits?\b').Count | Should -Be $(if ([int]$row.checks -eq $named) { 1 } else { 2 }) -Because 'the count is said once when it is the same'
+            if ([int]$row.checks -ne $named) { $merged[0] | Should -Match "To collect it: $($row.checks) checks wait for the Azure collection\. " }
+            # Under the profile's none the Azure checks are not applicable, so more would apply once it names Azure.
+            $gated = @($Brief.Model.results | Where-Object { $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Profile: azure is *' }).Count
+            $gated | Should -BeGreaterThan 0
+            $merged[0] | Should -Match "To collect it: (\d+ checks wait for the Azure collection\. )?Up to $gated more checks apply once the profile names Azure\. "
             $merged[0] | Should -Match 'Skipped when the run started'
             $merged[0] | Should -Match 'Who: '
             @($q | Where-Object { $_ -match 'Azure be collected as well\?' }).Count | Should -Be 1 -Because 'the collection is asked in the same question, not apart'
@@ -293,6 +302,34 @@ Describe 'The questions, from what the run does not know' {
         $run = & $script:Copy
         & $script:EditProfile $run.Client { param($p) $p.Remove('azure') }
         (& $script:Section (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text 2) | Should -Match 'Is this in place, or can it be: An Azure subscription\?'
+    }
+
+    It 'asks one Azure question, saying the subscription list was read, when the run plan skipped Azure and az-01-subscriptions.json is there all the same (<Case>)' -ForEach @(
+        @{ Case = 'no subscription in it'; Rows = '[]'; Skip = $null; Lead = 'The profile says Azure is not used, which is also what it holds before anyone is asked\. Is that right\? If Azure is used, is An Azure subscription in place for this work, and should Azure be collected as well\?'; Read = 'az-01-subscriptions\.json lists no subscription the account could see\.' }
+        @{ Case = 'an enabled subscription in it'; Rows = '[{"SubscriptionId":"s1","Name":"zq","State":"Enabled"}]'; Skip = $null; Lead = 'The profile says none; the evidence reads as 1 enabled subscription\. Which is right\? If Azure is used, should it be collected as well\?'; Read = 'Evidence: az-01-subscriptions\.json\.' }
+        @{ Case = 'a subscription in it not said to be enabled'; Rows = '[{"SubscriptionId":"s1","Name":"zq","State":"Disabled"}]'; Skip = $null; Lead = 'Is this in place, or can it be: An Azure subscription\? Should Azure be collected as well\?'; Read = 'az-01-subscriptions\.json: 1 listed, and none of them is said to be enabled\.' }
+        @{ Case = 'skipped for the profile''s none'; Rows = '[]'; Skip = 'The profile says azure: none.'; Lead = 'should Azure be collected as well\?'; Read = 'az-01-subscriptions\.json lists no subscription the account could see\.' }
+    ) {
+        # A partial or hand-made run: the plan says Azure was skipped when the run started, and the file is there.
+        $run = & $script:Copy
+        [System.IO.File]::WriteAllText((Join-Path $run.Evidence 'az-01-subscriptions.json'), $Rows)
+        if ($Skip) {
+            $log = Join-Path $run.Path 'logs' 'run.json'
+            $plan = Get-Content -Raw -LiteralPath $log | ConvertFrom-Json -AsHashtable
+            $plan['skipped']['Azure'] = $Skip
+            ConvertTo-Json -InputObject $plan -Depth 10 | Set-Content -LiteralPath $log
+        }
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $q = @(& $script:Questions (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text | Where-Object { $_ -match 'Azure be collected|it be collected|Azure is not used|An Azure subscription\?|Is Azure not used' })
+        $q.Count | Should -Be 1 -Because "one question for Azure, not one for the subscription and one for the collection: $($q -join ' || ')"
+        $q[0] | Should -Match $Lead
+        $q[0] | Should -Match $Read
+        $q[0] | Should -Match $(if ($Skip) { 'To collect it: .*The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions\.json is in the evidence and was read\. If the tenant has Azure, ' } else { 'To collect it: .*The run plan says Azure was skipped when the run started \(not part of the demo tenant\), yet az-01-subscriptions\.json is in the evidence and was read\. Who: ' })
+        $q[0] | Should -Not -MatchExactly 'Skipped when the run started|so Azure was not read'
+        $q[0] | Should -Match 'Resume-PostureRun'
+        # With the subscription list read, the checks the collection waits for are those the subscription's question
+        # names, so the count is said once.
+        if ($Case -notlike 'an enabled*') { [regex]::Matches($q[0], '\b\d+ checks? waits?\b').Count | Should -Be 1 -Because 'the count is said once' }
     }
 
     It 'asks about a Conditional Access policy and a subscription in a state TenantKeep does not know, under a cause of each' {

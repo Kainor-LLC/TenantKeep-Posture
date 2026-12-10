@@ -467,6 +467,11 @@ answer the run has: what to ask, and what a policy assigned only to Configuratio
 Where a check under an Intune cause says to collect Intune again, the question and the rule say that comes first. A
 profile's `azure: none` is also what it holds before anyone is asked, so it is never taken as an answer: with no
 subscription listed, the brief asks whether that none is right, in one question with the Azure collection still to make.
+The Azure collection is asked once, in the first question about Azure, and says so when `az-01-subscriptions.json` was
+read although the run plan skipped Azure. The profile does not record whether anyone answered, so a profile answer
+equal to what `New-PostureProfile` writes when nobody does (platforms windows, identity cloud-only, phones mam, outside
+work governed, Copilot none, Azure none) has the basis "the profile's value, which is also its default before anyone
+is asked", never "said by the customer".
 
 The path ends with "No answer yet, and how to get one": the checks with a cause above are listed once under it, each
 with its own reason, and the rest are grouped by their reason. When the tenant's licences are not known, the brief

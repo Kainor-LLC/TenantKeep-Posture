@@ -75,8 +75,29 @@ Describe 'The AI brief of the demo' {
         $three | Should -Match '(?m)^\| Guests \| 26 \| known from evidence \(06-users-summary\.json\) \|$'
         $three | Should -Match '(?m)^\| Product: SIEM \| Microsoft Sentinel \| said by the customer \|$'
         $three | Should -Match '(?m)^\| Azure subscriptions the run could read \| not known \| not known \|$'
-        foreach ($l in @(($three -split '(?m)^### ')[0] -split "`n" | Where-Object { $_ -match '^\| (?!Fact |---)' })) { $l | Should -Match '\| (known from (evidence|the run)|said by the customer|not known)[^|]*\|$' -Because $l }
+        # A value that is also New-PostureProfile's unanswered default may be nobody's answer: the profile cannot tell.
+        foreach ($l in @(($three -split '(?m)^### ')[0] -split "`n" | Where-Object { $_ -match '^\| (?!Fact |---)' })) { $l | Should -Match '\| (known from (evidence|the run)|said by the customer|the profile''s value, which is also its default before anyone is asked|not known)[^|]*\|$' -Because $l }
         $three | Should -Match '\| Microsoft 365 E5 \(SPE\\_E5\) \| 400 \| 384 \| Enabled \|'
+    }
+
+    It 'does not call a profile value the customer''s word when it is also the default New-PostureProfile writes unasked' {
+        # The demo's profile: azure none, identity cloud-only, phones mam and outside governed are the defaults too; its
+        # platforms and Copilot are not.
+        $three = & $script:Section $script:Demo.Text 3
+        $three | Should -Match '(?m)^\| Azure \| none \| the profile''s value, which is also its default before anyone is asked \|$'
+        $three | Should -Match '(?m)^\| Identity model \| cloud-only \| the profile''s value, which is also its default before anyone is asked; the evidence agrees \(01-organization\.json, 01-domains\.json\) \|$'
+        $three | Should -Match '(?m)^\| Copilot \| pilot \| said by the customer; the evidence agrees '
+        $three | Should -Match '(?m)^\| Device platforms in scope \| windows, macOS, iOS, android \| said by the customer; '
+        (& $script:Section $script:Demo.Text 1) | Should -Match '"Basis" says whether a fact is known from evidence, was said by the customer, is the profile''s value that may be its default with nobody asked, or is not known\.'
+        # A profile nobody answered, as New-PostureProfile -NonInteractive writes it: no answer in it is the customer's word.
+        $client = Join-Path $TestDrive "client-unasked-$(($script:N++))"
+        $null = New-Item -ItemType Directory -Path $client
+        New-PostureProfile -NonInteractive -ClientName Fernquill -Path (Join-Path $client 'profile.json') 6>$null 3>$null | Out-Null
+        $table = & $script:Section (& $script:Report -Client $client).Text 3
+        foreach ($name in 'Device platforms in scope', 'Identity model', 'Personal phones', 'Work with people outside', 'Copilot', 'Azure') {
+            $table | Should -Match "(?m)^\| $name \| [^|]+ \| the profile's value, which is also its default before anyone is asked[;| ]" -Because $name
+        }
+        $table | Should -Not -Match 'said by the customer'
     }
 
     It 'lists what is held and missing with the evidence, and offers it to be confirmed' {

@@ -45,6 +45,11 @@ function ConvertTo-PostureAiBrief {
         the lowest severities are left to findings.json, a severity at a time, and the brief says so; every line above
         counts toward the limit.
 
+        A profile answer equal to what New-PostureProfile writes when nobody answers (asDefault) is given as the
+        profile's value that is also its default, never as the customer's word. The Azure collection still to make is
+        asked once, in the first question about Azure, and says when az-01-subscriptions.json was read although the
+        run plan skipped Azure.
+
         $Report.briefShared says the model is a redacted copy (ConvertTo-PostureRedactedReport sets it).
     #>
     [CmdletBinding()]
@@ -102,7 +107,7 @@ function New-PostureAiBriefText {
     $dateOf = { param($x) $d = $(if ($x) { ConvertTo-PostureUtcDateTime -Value $x }); if ($d) { $d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { 'not known' } }
 
     $shared = [bool]($r.Contains('briefShared') -and $r['briefShared'])
-    $facts = $(if ($r.Contains('briefFacts') -and $r['briefFacts']) { $r['briefFacts'] } else { @{ requires = @(); waits = @{}; hardware = @(); size = @(); projectOf = @{}; projectName = @{}; licencesRead = $false; licenceList = 'whole' } })
+    $facts = $(if ($r.Contains('briefFacts') -and $r['briefFacts']) { $r['briefFacts'] } else { @{ requires = @(); waits = @{}; hardware = @(); size = @(); projectOf = @{}; projectName = @{}; licencesRead = $false; licenceList = 'whole'; azureListRead = $false } })
     $answers = $(if ($r.Contains('briefAnswers') -and $r['briefAnswers']) { $r['briefAnswers'] } else { @{ profile = @(); products = @(); unknownGoals = @(); present = $false } })
     $doc = $r['findings']
     $findings = @($doc.findings)
@@ -156,21 +161,37 @@ function New-PostureAiBriefText {
     $ask = { param([string] $Group, [string] $Text, [string] $Why, $Projects) $questions.Add([ordered]@{ id = "Q$($questions.Count + 1)"; group = $Group; text = $Text; why = $Why; projects = @($Projects | Where-Object { $_ }) }) }
 
     $gPre = 'Licences, roles, permissions and services'
+    # The Azure collection still to make (catalog completion id azure), if it is. It is asked once, in the first
+    # question about Azure: the subscription's, the profile's azure answer the evidence contradicts, or its own.
+    $azureRow = @($(if ($r.Contains('completion')) { $r['completion'] }) | Where-Object { $_ -and [string]$_.id -eq 'azure' } | Select-Object -First 1)
     $azureFolded = $false
+    # The Azure checks the profile's azure: none makes not applicable (the engine's own reason), which would apply once
+    # it names Azure: those that do not wait for the collection now.
+    $azureGated = @($results | Where-Object { $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Profile: azure is *' }).Count
+    # Everything the collection's own question says: how many checks wait for it (left out when the question already
+    # gave the same count, $Said), how many more would apply, its note, who and how. A run plan that skipped Azure
+    # while az-01-subscriptions.json was read all the same (a partial or hand-made run) is said as both.
+    $azureCollect = {
+        param([object] $Said)
+        $t = $azureRow[0]
+        $command = $(if ([string]$t.get -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { ConvertTo-PostureMarkdownText (& $clean $t.get) -As TableCommand } else { & $esc $t.get })
+        $note = ([string]$t.note).Trim()
+        if ([bool](& $v $facts 'azureListRead')) {
+            if ($note -match '^Skipped when the run started: (.*)$') { $note = "The run plan says Azure was skipped when the run started ($($Matches[1].Trim().TrimEnd('.'))), yet az-01-subscriptions.json is in the evidence and was read" }
+            else { $note = $note -replace '^Waiting on the profile, which says azure: none, so Azure was not read\.', 'The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions.json is in the evidence and was read.' }
+        }
+        $count = $(if ($null -ne $t.checks -and -not ($null -ne $Said -and [long]$t.checks -eq [long]$Said)) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for the Azure collection. " })
+        $more = $(if ($azureGated) { "Up to $(& $many $azureGated 'more check applies' 'more checks apply') once the profile names Azure. " })
+        "$count$more$(if ($note) { "$(& $esc $note.TrimEnd('.')). " })$(if ($t.who) { "Who: $(& $esc $t.who). " })How: $command"
+    }
     foreach ($q in @($facts.requires | Where-Object { $_.state -eq 'unknown' })) {
         # A subscription the profile's azure: none seems to answer: that none is also the profile's default, so it is
-        # what is asked, with the Azure collection (catalog completion id azure) folded in rather than asked apart.
+        # what is asked, with the Azure collection folded in rather than asked apart.
+        $foldHere = $azureRow.Count -and -not $azureFolded -and $q.kind -eq 'service' -and ($q.profileSaysNone -or [string]$q.name -eq 'An Azure subscription')
+        $how = $(if ($foldHere) { " To collect it: $(& $azureCollect @($q.checks).Count)" })
+        if ($foldHere) { $azureFolded = $true }
         if ($q.kind -eq 'service' -and $q.profileSaysNone) {
-            $azureRead = @(@($(if ($r.Contains('completion')) { $r['completion'] }) | Where-Object { $_ -and [string]$_.id -eq 'azure' }))
-            # With the Azure collection still to make, it is asked here with everything its own question says: how many
-            # checks wait for it, its note, who and how. Without one, Azure was read (or is not to be), and no collection is asked.
-            $how = $(if ($azureRead.Count) {
-                    $t = $azureRead[0]
-                    $command = $(if ([string]$t.get -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { ConvertTo-PostureMarkdownText (& $clean $t.get) -As TableCommand } else { & $esc $t.get })
-                    " To collect it: $(if ($null -ne $t.checks) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for the Azure collection. " })$(if ($t.note) { "$(& $esc ([string]$t.note).TrimEnd('.')). " })$(if ($t.who) { "Who: $(& $esc $t.who). " })How: $command"
-                })
-            if ($azureRead.Count) { $azureFolded = $true }
-            $tail = $(if ($azureRead.Count) { ', and should Azure be collected as well?' } else { '?' })
+            $tail = $(if ($how) { ', and should Azure be collected as well?' } else { '?' })
             & $ask $gPre "The profile says Azure is not used, which is also what it holds before anyone is asked. Is that right? If Azure is used, is $(& $esc $q.name) in place for this work$tail" "$(& $esc $q.why) $(& $esc (& $evidenceOf $q)) $(& $many @($q.checks).Count 'check waits' 'checks wait'): $(& $ids $q.checks 12).$how" $q.projects
             continue
         }
@@ -182,7 +203,7 @@ function New-PostureAiBriefText {
             })
         # The first project's reason; a requirement several projects name for reasons of their own says so.
         $others = $(if (@($q.whys).Count -gt 1) { ' Other projects need it for reasons of their own, which section 5 gives under each.' })
-        & $ask $gPre $say1 "$(& $esc $q.why)$others $(& $esc (& $evidenceOf $q)) $(& $many @($q.checks).Count 'check waits' 'checks wait'): $(& $ids $q.checks 12)." $q.projects
+        & $ask $gPre "$say1$(if ($how) { ' Should Azure be collected as well?' })" "$(& $esc $q.why)$others $(& $esc (& $evidenceOf $q)) $(& $many @($q.checks).Count 'check waits' 'checks wait'): $(& $ids $q.checks 12).$how" $q.projects
     }
     $known = @($facts.requires | Where-Object { $_.state -ne 'unknown' })
     if ($known.Count) {
@@ -197,7 +218,12 @@ function New-PostureAiBriefText {
 
     $gProfile = 'What the customer''s profile leaves open'
     $waitsOf = { param([string] $Id) $w = $facts.waits[$Id]; $(if ($w) { $w.projects }) }
-    foreach ($a in @($answers.profile | Where-Object { $_.state -eq 'contradicted' })) { & $ask $gProfile "$(& $esc $a.title) The profile says $(& $esc $a.value); the evidence reads as $(& $esc $a.seen). Which is right?" "$(& $esc $a.why) Evidence: $(& $ids $a.evidence)." (& $waitsOf $a.id) }
+    foreach ($a in @($answers.profile | Where-Object { $_.state -eq 'contradicted' })) {
+        # The profile's azure answer the subscriptions contradict is the Azure question, with the collection still to make.
+        $how = $(if ($azureRow.Count -and -not $azureFolded -and [string]$a.id -eq 'azure') { " To collect it: $(& $azureCollect $null)" })
+        if ($how) { $azureFolded = $true }
+        & $ask $gProfile "$(& $esc $a.title) The profile says $(& $esc $a.value); the evidence reads as $(& $esc $a.seen). Which is right?$(if ($how) { ' If Azure is used, should it be collected as well?' })" "$(& $esc $a.why) Evidence: $(& $ids $a.evidence).$how" (& $waitsOf $a.id)
+    }
     foreach ($a in @($answers.profile | Where-Object { $_.state -eq 'more' })) { & $ask $gProfile "$(& $esc $a.title) The profile says $(& $esc $a.value), and the evidence shows more: $(& $esc $a.more). Should the profile list these too?" "$(& $esc $a.why) Evidence: $(& $ids $a.evidence)." (& $waitsOf $a.id) }
     foreach ($a in @($answers.profile | Where-Object { $_.state -eq 'empty' })) {
         # With the subscriptions not read, a check that needs a licence has no answer rather than being ruled out.
@@ -226,7 +252,7 @@ function New-PostureAiBriefText {
     foreach ($t in @($(if ($r.Contains('completion')) { $r['completion'] }) | Where-Object { $_ -and -not ($azureFolded -and [string]$_.id -eq 'azure') })) {
         $how = $(if ([string]$t.get -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { ConvertTo-PostureMarkdownText (& $clean $t.get) -As TableCommand } else { & $esc $t.get })
         $lead = $(if ($azureSaidNone -and [string]$t.id -eq 'azure') { 'The profile says Azure is not used, which is also what it holds before anyone is asked. If Azure is used, should it be collected as well?' } else { "Should $(& $esc $t.title) be collected as well?" })
-        & $ask $gRead $lead "$(if ($null -ne $t.checks) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for it. " })$(if ($t.note) { "$(& $esc $t.note). " })Who: $(& $esc $t.who). How: $how" @()
+        & $ask $gRead $lead $(if ([string]$t.id -eq 'azure') { & $azureCollect $null } else { "$(if ($null -ne $t.checks) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for it. " })$(if ($t.note) { "$(& $esc $t.note). " })Who: $(& $esc $t.who). How: $how" }) @()
     }
 
     $gLook = 'What someone can look up in the admin centers'
@@ -314,7 +340,7 @@ function New-PostureAiBriefText {
     foreach ($k in $byCause.get_Keys()) { & $line "- $($causeTitle[$k])$(if ($causeAsk.Contains($k)) { " ($($causeAsk[$k]))" }): $($causeRule[$k])" }
     if ($rowsLeft.Count) { & $line '- A finding with a "Rows not judged" line fails on what was judged. The rows not judged may be affected too, and its affected count leaves them out: plan the fix for them as well, and do not read the count as the total.' }
     & $line
-    & $line 'How to read it: severity is Critical, High, Medium or Low. Effort and size are S (quick), M (planned) or L (a project). A prerequisite is held, missing or to confirm; the JSON of section 6 writes unknown for to confirm. "Basis" says whether a fact is known from evidence, was said by the customer, or is not known. Each file named is beside this one or in the run''s evidence folder. findings.json beside this file says why each finding matters and holds a sample of what it affects.'
+    & $line 'How to read it: severity is Critical, High, Medium or Low. Effort and size are S (quick), M (planned) or L (a project). A prerequisite is held, missing or to confirm; the JSON of section 6 writes unknown for to confirm. "Basis" says whether a fact is known from evidence, was said by the customer, is the profile''s value that may be its default with nobody asked, or is not known. Each file named is beside this one or in the run''s evidence folder. findings.json beside this file says why each finding matters and holds a sample of what it affects.'
     & $line
 
     # ---- 2. Questions ----
@@ -358,7 +384,11 @@ function New-PostureAiBriefText {
         $name = @{ platforms = 'Device platforms in scope'; identityModel = 'Identity model'; byod = 'Personal phones'; externalCollaboration = 'Work with people outside'; copilot = 'Copilot'; azure = 'Azure'; goals = 'Goals ticked'; frameworks = 'Frameworks'; breakGlass = 'Emergency access accounts'; partnerDomains = 'Partner domains to protect' }[[string]$a.id]
         if (-not $name) { continue }
         if ($a.state -eq 'empty') { & $fact $name $a.seen "known from evidence ($(& $ids $a.evidence)); the customer has not said" }
-        else { & $fact $name $(if ($a.state -in 'contradicted', 'more') { "$($a.value); the evidence reads as $($a.seen)" } else { $a.value }) $(if ($a.state -eq 'more') { "said by the customer; the evidence shows more ($(& $ids $a.evidence))" } elseif ($a.state -eq 'contradicted') { "said by the customer; the evidence differs ($(& $ids $a.evidence))" } elseif ($a.seen) { "said by the customer; the evidence agrees ($(& $ids $a.evidence))" } else { 'said by the customer' }) }
+        else {
+            # A value New-PostureProfile also writes when nobody answers may be nobody's word: the profile cannot tell.
+            $whose = $(if ((& $v $a 'asDefault') -eq $true) { 'the profile''s value, which is also its default before anyone is asked' } else { 'said by the customer' })
+            & $fact $name $(if ($a.state -in 'contradicted', 'more') { "$($a.value); the evidence reads as $($a.seen)" } else { $a.value }) $(if ($a.state -eq 'more') { "$whose; the evidence shows more ($(& $ids $a.evidence))" } elseif ($a.state -eq 'contradicted') { "$whose; the evidence differs ($(& $ids $a.evidence))" } elseif ($a.seen) { "$whose; the evidence agrees ($(& $ids $a.evidence))" } else { $whose })
+        }
     }
     foreach ($p in @($answers.products | Where-Object { $_.state -eq 'given' })) { & $fact "Product: $(& $esc $p.title)" $p.value 'said by the customer' }
     & $line
