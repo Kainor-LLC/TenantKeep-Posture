@@ -81,14 +81,17 @@ function Get-PostureBriefFact {
     $profileTokens = @($OrgProfile['licenses'] | Where-Object { $_ })
     # What the profile lists, read as the licence gate reads it (Get-PostureHeldLicence): a suite name brings its
     # features and counts for its broad token, so Microsoft 365 E5 lists Entra ID P1 and Office 365 E5 an E5 plan.
+    # What it cannot show (cannotShow: what a hand-written M365A5 or M365G5 could bring, or a detected profile's
+    # licensesUnknown) the gate does not gate out, so the profile cannot say, rather than does not list it.
+    $profileCannot = @()
     if ($profileTokens.Count -gt 0) {
         $profileHeld = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
-        if ($profileHeld -and [string]$profileHeld.source -eq 'profile') { $profileTokens = @($profileHeld.gate | Where-Object { $_ }) }
+        if ($profileHeld -and [string]$profileHeld.source -eq 'profile') { $profileTokens = @($profileHeld.gate | Where-Object { $_ }); $profileCannot = @($profileHeld.cannotShow | Where-Object { $_ }) }
     }
     $licence = {
         param([string[]] $Want)
         if ($skuRows.Count -eq 0) {
-            $said = $(if ($profileTokens.Count -eq 0) { 'the profile lists no licences' } elseif (@($Want | Where-Object { $_ -in $profileTokens }).Count) { 'the profile lists it' } else { 'the profile does not list it' })
+            $said = $(if ($profileTokens.Count -eq 0) { 'the profile lists no licences' } elseif (@($Want | Where-Object { $_ -in $profileTokens }).Count) { 'the profile lists it' } elseif (@($Want | Where-Object { $_ -in $profileCannot }).Count) { 'the profile cannot say whether it holds it' } else { 'the profile does not list it' })
             $t = "$skuFile.json $(if ($listState -eq 'empty') { 'is empty' } else { 'was not read whole' }); $said."
             return @{ state = 'unknown'; evidence = $t; shared = $t }
         }

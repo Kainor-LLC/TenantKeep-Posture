@@ -93,6 +93,22 @@ Describe 'The state of a prerequisite' {
         $need.evidence | Should -BeExactly "01-subscribed-skus.json is empty; the profile $Say it."
     }
 
+    # The licence gate gates no check out on a licence the profile cannot show (cannotShow in Get-PostureHeldLicence):
+    # what a hand-written M365A5 or M365G5 brings is not in bundles.json, and a detected profile records in
+    # licensesUnknown what its subscriptions could not show. The brief says so instead of "does not list it".
+    It 'says the profile cannot say whether it holds <Need> when <Case>' -ForEach @(
+        @{ Case = 'a hand-written profile lists M365A5'; Need = 'Microsoft Entra ID P1'; Change = { param($p) $p['licenses'] = @('M365A5'); $p.Remove('licensesUnknown') } }
+        @{ Case = 'a hand-written profile lists M365G5'; Need = 'Microsoft Entra ID P2'; Change = { param($p) $p['licenses'] = @('M365G5'); $p.Remove('licensesUnknown') } }
+        @{ Case = 'a detected profile records it as not known'; Need = 'Microsoft Entra ID P1'; Change = { param($p) $p['licenses'] = @('O365E5'); $p['licensesUnknown'] = @{ P1 = @('AAD_PREMIUM_GOV') } } }
+    ) {
+        $change = $Change
+        $all = @{}; foreach ($c in @($script:Demo.Model['results'])) { $all[[string]$c.id] = 'fail' }
+        $f = & $script:FactsOf { param($ev) [System.IO.File]::WriteAllText((Join-Path $ev '01-subscribed-skus.json'), '[]') } -Status $all -ProfileChange $change
+        $need = & $script:Need $f $Need
+        $need.state | Should -Be 'unknown'
+        $need.evidence | Should -BeExactly '01-subscribed-skus.json is empty; the profile cannot say whether it holds it.'
+    }
+
     It 'is held when one subscription is out and another brings the plan' {
         $f = & $script:FactsOf { param($ev)
             & $script:EditSku $ev { param($s) $s['capabilityStatus'] = 'Suspended' }
