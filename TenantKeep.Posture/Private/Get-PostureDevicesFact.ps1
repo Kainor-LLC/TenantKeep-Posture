@@ -448,10 +448,17 @@ function Get-PostureDevicesFact {
     }
 
     # Endpoint security policies by template family, and LAPS
+    $catalogAlternatives = $null
     $catalog = & $load '09-intune-config-profiles-settings-catalog'
     if ($null -eq $catalog) { & $missing @('DEV-010', 'DEV-011') '09-intune-config-profiles-settings-catalog' }
     else {
-        $assigned = @($catalog | Where-Object { $_ -and [int](Get-PostureValue $_ 'Assignments') -gt 0 })
+        # Whom each policy reaches (Get-PostureIntuneReach), as the endpoint domain reads it: only a policy that reaches
+        # a group, all users or all devices counts. One assigned only to Configuration Manager collections does not, as
+        # Microsoft's Zero Trust test 41051 reads it (Maester 3.0.0 counts it). One that does not say whom it reaches
+        # is left out here, and counted in the alternative below.
+        $catalogRows = @($catalog | Where-Object { $_ })
+        $assigned = @($catalogRows | Where-Object { (Get-PostureIntuneReach -Policy $_) -eq 'reaches' })
+        $unsure = @($catalogRows | Where-Object { (Get-PostureIntuneReach -Policy $_) -eq 'unknown' })
         # Template family values as Graph returns them (confirmed 2026-10-14): attack surface reduction has no 'Rules' suffix.
         $families = [ordered]@{ antivirus = 'endpointSecurityAntivirus'; diskEncryption = 'endpointSecurityDiskEncryption'; firewall = 'endpointSecurityFirewall'; attackSurfaceReduction = 'endpointSecurityAttackSurfaceReduction'; endpointDetectionAndResponse = 'endpointSecurityEndpointDetectionAndResponse' }
         # DEV-010 with another endpoint detection product named in the profile: its antivirus and detection policies
@@ -464,13 +471,38 @@ function Get-PostureDevicesFact {
             foreach ($f in 'antivirus', 'attackSurfaceReduction', 'endpointDetectionAndResponse') { $families.Remove($f) }
             $reasons['DEV-010'] = "The antivirus, attack surface reduction and endpoint detection and response policies were left out, because the profile names $edr for endpoint detection; verify that protection there."
         }
-        $present = @($families.Keys | Where-Object { $fam = $families[$_]; @($assigned | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -like "$fam*" }).Count -gt 0 })
-        # A policy that does not say how often it is assigned, or its template family, could be any of them.
-        $catalogKnown = (Test-PostureRowValue @($catalog | Where-Object { $_ }) 'Assignments') -and (Test-PostureRowPresent @($catalog | Where-Object { $_ }) 'TemplateFamily', 'TemplateDisplayName', 'Name')
+        $presentIn = { param([object[]] $Policies) @($families.Keys | Where-Object { $fam = $families[$_]; @($Policies | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -like "$fam*" }).Count -gt 0 }) }
+        $lapsIn = { param([object[]] $Policies) @($Policies | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityAccountProtection' -and ([string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)LAPS|local admin' -or [string](Get-PostureValue $_ 'Name') -match '(?i)LAPS') }) }
+        $missingOf = { param([string[]] $Present) @($families.Keys | Where-Object { $_ -notin $Present } | ForEach-Object { [ordered]@{ name = $_; detail = 'no assigned endpoint security policy of this type' } }) }
+        $present = @(& $presentIn $assigned)
+        # A policy that does not say its template family could be any of them.
+        $catalogKnown = Test-PostureRowPresent $catalogRows 'TemplateFamily', 'TemplateDisplayName', 'Name'
         $facts.endpointSecurityFamiliesRequired = $families.Count
         $facts.endpointSecurityFamiliesAssigned = $(if ($catalogKnown) { $present.Count } else { $null })
-        $affected.endpointSecurityFamiliesMissing = @($families.Keys | Where-Object { $_ -notin $present } | ForEach-Object { [ordered]@{ name = $_; detail = 'no assigned endpoint security policy of this type' } })
-        $facts.lapsPoliciesAssigned = $(if (-not $catalogKnown) { $null } else { @($assigned | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityAccountProtection' -and ([string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)LAPS|local admin' -or [string](Get-PostureValue $_ 'Name') -match '(?i)LAPS') }).Count })
+        $affected.endpointSecurityFamiliesMissing = @(& $missingOf $present)
+        $facts.lapsPoliciesAssigned = $(if (-not $catalogKnown) { $null } else { @(& $lapsIn $assigned).Count })
+        # A policy that does not say whom it reaches, of a type no policy known to reach anybody gives, or the LAPS
+        # policy where none is known to reach anybody: DEV-010 and DEV-011 are worked out again with it counted (the
+        # best case). The facts above, which leave it out, are the worst case. An answer stands only where both agree.
+        $presentBest = @(& $presentIn @($assigned + $unsure))
+        $decides = @($unsure | Where-Object { $p = $_; @($families.Keys | Where-Object { $_ -notin $present -and [string](Get-PostureValue $p 'TemplateFamily') -like "$($families[$_])*" }).Count -gt 0 -or ($facts.lapsPoliciesAssigned -eq 0 -and @(& $lapsIn @($p)).Count -gt 0) })
+        if ($catalogKnown -and $decides.Count -gt 0) {
+            $named = @($decides | Select-Object -First 5 | ForEach-Object { $policyName = [string](Get-PostureValue $_ 'Name'); if ($policyName) { $policyName } else { [string](Get-PostureValue $_ 'Id') } })
+            $more = $(if ($decides.Count -gt 5) { " and $($decides.Count - 5) more" } else { '' })
+            $said = "$($decides.Count) settings catalog $(if ($decides.Count -eq 1) { 'policy' } else { 'policies' }) in 09-intune-config-profiles-settings-catalog.json $(if ($decides.Count -eq 1) { 'does' } else { 'do' }) not say whom $(if ($decides.Count -eq 1) { 'it reaches' } else { 'they reach' }), in the count of assignments or the kinds of targets ($($named -join ', ')$more)"
+            $best = [ordered]@{}; foreach ($k in @($facts.get_Keys())) { $best[$k] = $facts[$k] }
+            $best.endpointSecurityFamiliesAssigned = $presentBest.Count
+            $best.lapsPoliciesAssigned = @(& $lapsIn @($assigned + $unsure)).Count
+            $catalogAlternatives = @{
+                reason    = "$said, and the answer turns on whether $(if ($decides.Count -eq 1) { 'it reaches' } else { 'they reach' }) anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)); if the answer stays, check the policy's assignments in Intune."
+                notJudged = "Not judged: $said. The check fails whether or not $(if ($decides.Count -eq 1) { 'it reaches' } else { 'they reach' }) anybody."
+                results   = @(
+                    @{ facts = $best; affected = @{ endpointSecurityFamiliesMissing = @(& $missingOf $presentBest) }; notEvaluated = @{} }
+                    @{ facts = $facts; affected = @{ endpointSecurityFamiliesMissing = $affected.endpointSecurityFamiliesMissing }; notEvaluated = @{} }
+                )
+                checks    = @('DEV-010', 'DEV-011')
+            }
+        }
     }
 
     $mde = & $load '09-intune-mde-connector'
@@ -964,5 +996,5 @@ function Get-PostureDevicesFact {
             elseif ((Test-PostureRowValue $diagRows 'Categories') -and @($diagRows | Where-Object { @(& $v $_ 'Categories' | Where-Object { -not [string]$_ }).Count -gt 0 }).Count -eq 0) { $false } else { $null })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; reasons = $reasons; partial = $partialOf; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
+    return @{ alternatives = $catalogAlternatives; available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; reasons = $reasons; partial = $partialOf; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
 }

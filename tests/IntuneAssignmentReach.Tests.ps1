@@ -307,3 +307,173 @@ Describe 'Update ring settings of a ring whose assignment is not known (EP-014, 
         $by['UX-017'].status | Should -Be 'notApplicable' -Because 'there is no assigned ring to judge'
     }
 }
+
+# The endpoint security policies of DEV-010 and DEV-011, and the OneDrive and Edge settings of UX-001 and UX-002, read
+# whom a settings catalog policy reaches as the endpoint checks do (Get-PostureIntuneReach): a policy assigned only to
+# Configuration Manager collections and excluded groups earns no credit, as Microsoft's Zero Trust test 41051 reads it,
+# and a setting in it that turns something off still counts, since the devices of the collection get it. A policy
+# that does not say whom it reaches is worked out both ways, and an answer that turns on it is no answer.
+Describe 'Whom a settings catalog policy reaches, on DEV-010, DEV-011, UX-001 and UX-002' {
+    BeforeAll {
+        # A policy of a template family: Assignments left out when $null, Targets as given ('gone' leaves them out).
+        $script:Fam = {
+            param([string] $Id, [string] $Family, [string] $Template = '', $Assignments = 1, $Targets = @('group'))
+            $row = [ordered]@{ Id = $Id; Name = "Policy $Id"; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = $Family; TemplateDisplayName = $Template }
+            if ($null -ne $Assignments) { $row.Assignments = $Assignments }
+            if ($Targets -ne 'gone') { $row.Targets = @($Targets) }
+            $row
+        }
+        # One policy of each family DEV-010 asks for, and the LAPS policy of DEV-011, all reaching a group, but for the
+        # firewall policy and the LAPS policy, whose targets are given.
+        $script:Families = {
+            param($Firewall = @('group'), $FirewallAssignments = 1, [switch] $NoAsr)
+            @(
+                (& $script:Fam 'av' 'endpointSecurityAntivirus')
+                (& $script:Fam 'disk' 'endpointSecurityDiskEncryption')
+                (& $script:Fam 'fw' 'endpointSecurityFirewall' '' $FirewallAssignments $Firewall)
+                $(if (-not $NoAsr) { & $script:Fam 'asr' 'endpointSecurityAttackSurfaceReduction' })
+                (& $script:Fam 'edr' 'endpointSecurityEndpointDetectionAndResponse')
+            ) | Where-Object { $_ }
+        }
+        $script:Laps = { param($Targets = @('group'), $Assignments = 1) & $script:Fam 'laps' 'endpointSecurityAccountProtection' 'Local admin password solution (Windows LAPS)' $Assignments $Targets }
+        $script:OneDrive = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_'
+        $script:Edge = 'device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_browsersignin'
+        # The OneDrive settings of UX-001 (silent sign-in and the silent folder move, on) in policy $Id.
+        $script:OneDriveOn = { param([string] $Id) foreach ($s in 'silentaccountconfig', 'kfmsilentoptin') { [ordered]@{ PolicyId = $Id; PolicyName = "Policy $Id"; SettingDefinitionId = "$($script:OneDrive)$s"; Value = "$($script:OneDrive)$($s)_1" } } }
+        # Edge browser sign-in turned off (UX-002) in policy $Id.
+        $script:EdgeOff = { param([string] $Id) [ordered]@{ PolicyId = $Id; PolicyName = "Policy $Id"; SettingDefinitionId = $script:Edge; Value = "$($script:Edge)_0" } }
+        $script:Plain = { param([string] $Id, $Assignments = 1, $Targets = @('group')) & $script:Fam $Id 'none' '' $Assignments $Targets }
+        # The devices and experience checks on the policies and settings given.
+        $script:Judge4 = {
+            param([object[]] $Policies, [object[]] $Settings = @(), [object[]] $Exceptions = @())
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            ConvertTo-Json -InputObject @($Policies) -Depth 10 | Set-Content -LiteralPath (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
+            ConvertTo-Json -InputObject @($Settings) -Depth 10 | Set-Content -LiteralPath (Join-Path $dir '09-intune-policy-settings.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed') -Extra @{ platforms = @('windows') }
+            $more = @{}
+            if ($Exceptions.Count -gt 0) { $more.Exceptions = Join-Path $dir 'exceptions.json'; ConvertTo-Json -InputObject @($Exceptions) -Depth 5 | Set-Content -LiteralPath $more.Exceptions }
+            $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain devices, experience -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru @more).results) { $by[[string]$x.id] = $x }
+            $by
+        }
+        $script:Accept4 = { param([string] $Check, [string] $Object) [ordered]@{ check = $Check; object = $Object; justification = 'Decided'; owner = 'CISO'; approver = 'CISO'; expires = '2099-12-31' } }
+    }
+
+    It 'passes DEV-010 and DEV-011 on policies assigned to groups' {
+        $by = & $script:Judge4 @(@(& $script:Families) + @(& $script:Laps))
+        $by['DEV-010'].status | Should -Be 'pass' -Because $by['DEV-010'].reason
+        $by['DEV-011'].status | Should -Be 'pass' -Because $by['DEV-011'].reason
+    }
+
+    It 'gives DEV-010 and DEV-011 no credit for a policy assigned only to Configuration Manager collections (<What>)' -ForEach @(
+        @{ What = 'a collection'; Targets = @('configurationManagerCollection') }
+        @{ What = 'a collection with a filter, and an excluded group'; Targets = @('configurationManagerCollection+filter', 'groupExcluded') }
+    ) {
+        $by = & $script:Judge4 @(@(& $script:Families $Targets) + @(& $script:Laps $Targets))
+        $by['DEV-010'].status | Should -Be 'fail' -Because "the firewall policy reaches only the collection ($($by['DEV-010'].reason))"
+        @($by['DEV-010'].affected.name) | Should -Be @('firewall')
+        $by['DEV-011'].status | Should -Be 'fail' -Because "the LAPS policy reaches only the collection ($($by['DEV-011'].reason))"
+    }
+
+    It 'counts a policy assigned to a collection and a group' {
+        $both = @('configurationManagerCollection', 'group')
+        $by = & $script:Judge4 @(@(& $script:Families $both) + @(& $script:Laps $both))
+        $by['DEV-010'].status | Should -Be 'pass' -Because $by['DEV-010'].reason
+        $by['DEV-011'].status | Should -Be 'pass' -Because $by['DEV-011'].reason
+    }
+
+    It 'has no answer on DEV-010 and DEV-011 when the policy that decides does not say whom it reaches (<What>)' -ForEach @(
+        @{ What = 'no Targets, as before 0.4.3'; Assignments = 1; Targets = 'gone' }
+        @{ What = 'no Assignments'; Assignments = $null; Targets = @('group') }
+        @{ What = 'a collection beside a kind of target not known'; Assignments = 1; Targets = @('configurationManagerCollection', 'someNewKind') }
+    ) {
+        $by = & $script:Judge4 @(@(& $script:Families $Targets $Assignments) + @(& $script:Laps $Targets $Assignments))
+        foreach ($id in 'DEV-010', 'DEV-011') {
+            $by[$id].status | Should -Be 'notEvaluated' -Because "$id, $What ($($by[$id].reason))"
+            $by[$id].reason | Should -Match 'Policy (fw|laps)' -Because "$id names the policy"
+        }
+    }
+
+    It 'keeps the DEV-010 fail that holds even at best, says what was not judged, and lets an exception accept it only where it covers every case' {
+        $policies = @(& $script:Families 'gone' -NoAsr)
+        $by = & $script:Judge4 $policies
+        $by['DEV-010'].status | Should -Be 'fail' -Because "no attack surface reduction policy, whether or not the firewall policy reaches anybody ($($by['DEV-010'].reason))"
+        $by['DEV-010'].reason | Should -Match 'Not judged'
+        $by = & $script:Judge4 $policies -Exceptions @(, (& $script:Accept4 'DEV-010' 'attackSurfaceReduction'))
+        $by['DEV-010'].status | Should -Be 'fail' -Because "the firewall may be missing too, and is not accepted ($($by['DEV-010'].reason))"
+        $by = & $script:Judge4 $policies -Exceptions @((& $script:Accept4 'DEV-010' 'attackSurfaceReduction'), (& $script:Accept4 'DEV-010' 'firewall'))
+        $by['DEV-010'].status | Should -Be 'acceptedRisk' -Because "every type missing in either case is accepted ($($by['DEV-010'].reason))"
+    }
+
+    It 'passes DEV-010 and DEV-011 on a policy assigned to a group beside one that does not say whom it reaches' {
+        $by = & $script:Judge4 @(@(& $script:Families) + @(& $script:Laps) + @((& $script:Fam 'fw2' 'endpointSecurityFirewall' '' 1 'gone'), (& $script:Fam 'laps2' 'endpointSecurityAccountProtection' 'Windows LAPS' $null)))
+        $by['DEV-010'].status | Should -Be 'pass' -Because $by['DEV-010'].reason
+        $by['DEV-011'].status | Should -Be 'pass' -Because $by['DEV-011'].reason
+    }
+
+    It 'passes UX-001 and UX-002 on a policy assigned to a group' {
+        $by = & $script:Judge4 @(, (& $script:Plain 'od')) @(& $script:OneDriveOn 'od')
+        $by['UX-001'].status | Should -Be 'pass' -Because $by['UX-001'].reason
+        $by['UX-002'].status | Should -Be 'pass' -Because $by['UX-002'].reason
+    }
+
+    It 'gives UX-001 no credit for a policy assigned only to a Configuration Manager collection, and still counts Edge sign-in turned off there' {
+        $cm = @('configurationManagerCollection')
+        $by = & $script:Judge4 @((& $script:Plain 'od' 1 $cm), (& $script:Plain 'edge' 1 $cm)) @(@(& $script:OneDriveOn 'od') + @(& $script:EdgeOff 'edge'))
+        $by['UX-001'].status | Should -Be 'fail' -Because "the OneDrive settings reach only the collection ($($by['UX-001'].reason))"
+        $by['UX-002'].status | Should -Be 'fail' -Because "the devices of the collection get Edge sign-in turned off ($($by['UX-002'].reason))"
+        @($by['UX-002'].affected.name) | Should -Be @('Policy edge')
+    }
+
+    It 'has no answer on UX-001 or UX-002 when the policy that decides does not say whom it reaches (<What>)' -ForEach @(
+        @{ What = 'no Targets, as before 0.4.3'; Assignments = 1; Targets = 'gone' }
+        @{ What = 'no Assignments'; Assignments = $null; Targets = @('group') }
+    ) {
+        $by = & $script:Judge4 @((& $script:Plain 'od' $Assignments $Targets), (& $script:Plain 'edge' $Assignments $Targets)) @(@(& $script:OneDriveOn 'od') + @(& $script:EdgeOff 'edge'))
+        foreach ($id in 'UX-001', 'UX-002') {
+            $by[$id].status | Should -Be 'notEvaluated' -Because "$id, $What ($($by[$id].reason))"
+            $by[$id].reason | Should -Match 'Policy (od|edge)' -Because "$id names the policy"
+        }
+    }
+
+    It 'has no answer on UX-002 for a setting whose policy is not in the policy list' {
+        $by = & $script:Judge4 @(, (& $script:Plain 'od')) @(@(& $script:OneDriveOn 'od') + @(& $script:EdgeOff 'stray'))
+        $by['UX-001'].status | Should -Be 'pass' -Because "the OneDrive policy reaches a group ($($by['UX-001'].reason))"
+        $by['UX-002'].status | Should -Be 'notEvaluated' -Because "the row that turns Edge sign-in off names no policy in the list ($($by['UX-002'].reason))"
+    }
+
+    It 'keeps the UX-002 fail of a policy assigned to a group beside one that does not say whom it reaches' {
+        $by = & $script:Judge4 @((& $script:Plain 'edge'), (& $script:Plain 'u' 1 'gone')) @((& $script:EdgeOff 'edge'), (& $script:EdgeOff 'u'))
+        $by['UX-002'].status | Should -Be 'fail' -Because $by['UX-002'].reason
+        $by['UX-002'].reason | Should -Match 'Not judged'
+    }
+}
+
+# EP-008 accepts warn for an attack surface reduction rule, but not for the three rules of Microsoft's Standard
+# Protection baseline, which Maester's MT.1178 asks to be in block or audit and ranks warn below audit for
+# (tests/Fixtures/reference-violations/maester/MT.1178.json holds the fail).
+Describe 'Attack surface reduction rules in warn (EP-008)' {
+    BeforeAll {
+        $script:AsrPrefix = 'device_vendor_msft_policy_config_defender_attacksurfacereductionrules_'
+        $script:AsrRules = @('blockabuseofexploitedvulnerablesigneddrivers', 'blockadobereaderfromcreatingchildprocesses', 'blockallofficeapplicationsfromcreatingchildprocesses', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockexecutablecontentfromemailclientandwebmail', 'blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion', 'blockexecutionofpotentiallyobfuscatedscripts', 'blockjavascriptorvbscriptfromlaunchingdownloadedexecutablecontent', 'blockofficeapplicationsfromcreatingexecutablecontent', 'blockofficeapplicationsfrominjectingcodeintootherprocesses', 'blockofficecommunicationappfromcreatingchildprocesses', 'blockpersistencethroughwmieventsubscription', 'blockprocesscreationsfrompsexecandwmicommands', 'blockrebootingmachineinsafemode', 'blockuntrustedunsignedprocessesthatrunfromusb', 'blockuseofcopiedorimpersonatedsystemtools', 'blockwebshellcreationforservers', 'blockwin32apicallsfromofficemacros', 'useadvancedprotectionagainstransomware')
+        # EP-008 on one assigned Windows policy that blocks every rule but $Warn, which it sets to warn.
+        $script:Asr = {
+            param([string] $Warn)
+            $policy = [ordered]@{ Id = 'asr'; Name = 'ASR'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAttackSurfaceReduction'; TemplateDisplayName = 'Attack Surface Reduction Rules'; Assignments = 1; Targets = @('group') }
+            $settings = @($script:AsrRules | ForEach-Object { [ordered]@{ PolicyId = 'asr'; PolicyName = 'ASR'; Platforms = 'windows10'; SettingDefinitionId = "$($script:AsrPrefix)$_"; Value = "$($script:AsrPrefix)$($_)_$(if ($_ -eq $Warn) { 'warn' } else { 'block' })" } })
+            (& $script:Judge (& $script:Each 1) -Extra @{ '09-intune-config-profiles-settings-catalog' = @($policy); '09-intune-policy-settings' = $settings; '09-intune-unassigned-policy-settings' = @() })['EP-008']
+        }
+    }
+
+    It 'passes with a rule outside the Standard Protection baseline in warn' {
+        $r = & $script:Asr 'blockwin32apicallsfromofficemacros'
+        $r.status | Should -Be 'pass' -Because "warn is accepted for that rule ($($r.reason))"
+    }
+
+    It 'fails with a rule of the Standard Protection baseline in warn, and names it' {
+        $r = & $script:Asr 'blockpersistencethroughwmieventsubscription'
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected.name) | Should -Be @('blockpersistencethroughwmieventsubscription')
+    }
+}

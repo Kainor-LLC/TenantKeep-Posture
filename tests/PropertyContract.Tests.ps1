@@ -752,7 +752,7 @@ Describe 'Row properties read only through the helper' {
             elseif ($node -is [System.Collections.IList]) { foreach ($i in $node) { $todo.Push($i) } }
         }
         $private = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
-        $files = @(Get-ChildItem -LiteralPath $private -Filter 'Get-Posture*Fact.ps1') + @('Get-PostureRoleHolder', 'Get-PostureAdminRow', 'Get-PostureAdminToolRestriction', 'Get-PostureServicePrincipalSummary', 'Get-PostureGuestActivity', 'Get-PostureAgentFinding', 'Get-PostureRegistrationTally', 'Resolve-PostureCaRef', 'ConvertTo-PostureCaPolicyModel', 'Import-PostureCaSnapshot' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private "$_.ps1") })
+        $files = @(Get-ChildItem -LiteralPath $private -Filter 'Get-Posture*Fact.ps1') + @('Get-PostureRoleHolder', 'Get-PostureAdminRow', 'Get-PostureAdminToolRestriction', 'Get-PostureServicePrincipalSummary', 'Get-PostureGuestActivity', 'Get-PostureAgentFinding', 'Get-PostureIntuneReach', 'Get-PostureRegistrationTally', 'Resolve-PostureCaRef', 'ConvertTo-PostureCaPolicyModel', 'Import-PostureCaSnapshot' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private "$_.ps1") })
         # The reads that are not of a row, each with why: a file on disk, a regular expression's match, and two of the
         # providers' own tables that happen to use a collector's name.
         $allowed = @(

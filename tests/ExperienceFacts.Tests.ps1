@@ -25,7 +25,7 @@ Describe 'Get-PostureExperienceFact' {
 
     It 'reads OneDrive, Edge, the Enrollment Status Page, restore, Autopilot naming and branding' {
         $d = Join-Path $script:Root 'devices'
-        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'od'; Assignments = 1 }, @{ Id = 'edge'; Assignments = 1 }, @{ Id = 'draft'; Assignments = 0 })
+        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'od'; Assignments = 1; Targets = @('group') }, @{ Id = 'edge'; Assignments = 1; Targets = @('group') }, @{ Id = 'draft'; Assignments = 0; Targets = @() })
         & $script:Write $d '09-intune-policy-settings' @(
             @{ PolicyId = 'od'; PolicyName = 'OneDrive'; SettingDefinitionId = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_silentaccountconfig'; Value = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_silentaccountconfig_1' }
             @{ PolicyId = 'draft'; PolicyName = 'Draft'; SettingDefinitionId = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_kfmsilentoptin'; Value = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_kfmsilentoptin_1' }

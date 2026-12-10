@@ -273,7 +273,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-005 | Defender Antivirus policy assigned: real-time, cloud, PUA, sample submission, scheduled scan | Zero Trust 24575 | yes | yes | yes | no answer |
 | EP-006 | Tamper protection on | no | no | yes | yes | no answer |
 | EP-007 | Network protection in block mode | no | no | yes | yes | no answer |
-| EP-008 | Attack surface reduction rules: every rule blocking, none off | Zero Trust 24574 | yes | yes | no | no answer |
+| EP-008 | Attack surface reduction rules: every rule blocking, none off | Maester MT.1178, Zero Trust 24574 | yes | yes | no | no answer |
 | EP-009 | No ASR-only exclusions, or each documented | no | no | yes | no | never passes |
 | EP-010 | SmartScreen on in the shell, override blocked | no | no | yes | no | no answer |
 | EP-011 | Office macros from the internet blocked | no | no | yes | no | no answer |

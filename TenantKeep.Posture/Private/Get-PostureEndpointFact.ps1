@@ -60,36 +60,14 @@ function Get-PostureEndpointFact {
 
     $catalog = & $load '09-intune-config-profiles-settings-catalog'
     if ($null -eq $catalog) { return @{ available = $false; reason = 'No Intune policy evidence in the folder (Invoke-PostureCollection -Collector Intune).' } }
-    # Whom each settings catalog policy reaches, from its count of assignments (Assignments, which counts a
-    # Configuration Manager collection as Maester 3.0.0 does) and the kind of each target (Targets):
-    #   reaches  a group, all users or all devices, with a filter or without, or a kind the collector does not know
-    #            beside no collection (the collector counts such a kind, as Maester does);
-    #   cmOnly   counted, but its targets are Configuration Manager collections and excluded groups alone;
-    #   none     no assignment that reaches anybody;
-    #   unknown  the row does not say its count, or not its targets, or names a collection beside a target whose kind
-    #            is not known, so whether it reaches somebody beyond the collection is not known.
-    # Maester's helpers count a collection as reaching somebody; Microsoft's Zero Trust test 41051 does not. Each check
-    # takes the reading that is harder to pass: a policy counts toward a setting a check asks for only when it
-    # reaches (cmOnly does not), and a setting that turns a protection off or sets it lower counts from a policy that
-    # reaches or is cmOnly, because the devices of the collection get it. (verify) Microsoft uses a collection as the
-    # target of the endpoint security policies for devices Configuration Manager manages (tenant attach).
+    # Whom each settings catalog policy reaches (Get-PostureIntuneReach: reaches, cmOnly, none or unknown), the reading
+    # the devices and experience domains take as well. Each check takes the reading that is harder to pass: a policy
+    # counts toward a setting a check asks for only when it reaches (cmOnly does not), and a setting that turns a
+    # protection off or sets it lower counts from a policy that reaches or is cmOnly, because the devices of the
+    # collection get it.
     # An unknown policy is left out here. The alternatives (at the end) count it toward what a check asks for only
     # (-UnknownReachAs Credit, the best case) or toward what turns a protection off only (Penalty, the worst case).
-    $reachOf = {
-        param($Policy)
-        if (-not (Test-PostureRowValue @($Policy) 'Assignments')) { return 'unknown' }
-        $n = 0
-        if (-not [int]::TryParse([string](Get-PostureValue $Policy 'Assignments'), [ref]$n) -or $n -lt 0) { return 'unknown' }
-        if ($n -eq 0) { return 'none' }
-        if (-not (Test-PostureRowValue @($Policy) 'Targets')) { return 'unknown' }
-        $kinds = @(@(Get-PostureValue $Policy 'Targets') | Where-Object { $_ } | ForEach-Object { ([string]$_) -replace '\+filter$', '' })
-        if (@($kinds | Where-Object { $_ -in 'group', 'allUsers', 'allDevices' }).Count -gt 0) { return 'reaches' }
-        $other = @($kinds | Where-Object { $_ -notin 'groupExcluded', 'configurationManagerCollection' })
-        if ($kinds -contains 'configurationManagerCollection') { return $(if ($other.Count -gt 0) { 'unknown' } else { 'cmOnly' }) }
-        # Counted, with no kind that reaches: one the collector does not know reaches, as it counted it; with none,
-        # the count and the targets disagree.
-        $(if ($other.Count -gt 0) { 'reaches' } else { 'unknown' })
-    }
+    $reachOf = { param($Policy) Get-PostureIntuneReach -Policy $Policy }
     $policyById = @{}; $reachById = @{}
     foreach ($p in @(& $rows $catalog)) { $policyId = [string](Get-PostureValue $p 'Id'); $policyById[$policyId] = $p; if ($policyId) { $reachById[$policyId] = & $reachOf $p } }
     # Whether a policy's settings count, in this run, toward what a check asks for ($creditIn) and toward what turns a
@@ -395,7 +373,13 @@ function Get-PostureEndpointFact {
         $facts.asrRulesAudit = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'audit' }).Count
         $facts.asrRulesOff = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'off' }).Count
         $facts.asrRulesNotConfigured = @($asrRules | Where-Object { -not $state.ContainsKey($_) }).Count
-        $affected.asrRulesNotBlocking = @($asrRules | Where-Object { -not $state.ContainsKey($_) -or $state[$_] -notin @('block', 'warn') } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ($state.ContainsKey($_)) { $state[$_] } else { 'not configured' }) } })
+        # Warn lets a user go on past the block. It is accepted for most rules, but not for the three rules of
+        # Microsoft's Standard Protection baseline (vulnerable signed drivers, credential stealing from LSASS,
+        # persistence through WMI event subscription), which Maester's MT.1178 asks to be in block or audit and ranks
+        # warn below audit for. (verify) Microsoft does not offer warn for every rule.
+        $standardRules = @('blockabuseofexploitedvulnerablesigneddrivers', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockpersistencethroughwmieventsubscription')
+        $facts.asrStandardRulesWarn = @($standardRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'warn' }).Count
+        $affected.asrRulesNotBlocking = @($asrRules | Where-Object { -not $state.ContainsKey($_) -or $state[$_] -notin @('block', 'warn') -or ($state[$_] -eq 'warn' -and $_ -in $standardRules) } | ForEach-Object { [ordered]@{ name = $_; detail = $(if (-not $state.ContainsKey($_)) { 'not configured' } elseif ($state[$_] -eq 'warn') { 'warn, which this check does not accept for a rule of the Standard Protection baseline' } else { $state[$_] }) } })
         $exclusions = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
         $facts.asrExclusions = $exclusions.Count
         $affected.asrExclusions = $exclusions

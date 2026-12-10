@@ -1,0 +1,16 @@
+{
+  "item": "MT.1178",
+  "breaks": "The rule against credential stealing from LSASS, one of the three rules of Microsoft's Standard Protection baseline, is off.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem_off"
+    }
+  ]
+}

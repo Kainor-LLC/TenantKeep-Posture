@@ -29,6 +29,7 @@
     "asrRulesAudit": "ASR rules in audit",
     "asrRulesNotConfigured": "ASR rules not configured",
     "asrRulesOff": "ASR rules off",
+    "asrStandardRulesWarn": "Standard Protection ASR rules in warn",
     "asrepRoastableAccounts": "Accounts without Kerberos pre-authentication",
     "attackSimulationsInWindow": "Attack simulations in the window",
     "auditLogEnabled": "Unified audit log on",

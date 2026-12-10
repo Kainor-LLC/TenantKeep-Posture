@@ -375,10 +375,10 @@
         "09-intune-config-profiles-settings-catalog.json",
         "09-intune-policy-settings.json"
       ],
-      "pass": "facts.asrRulesOff == 0 && facts.asrRulesNotConfigured == 0 && facts.asrRulesAudit <= thresholds.maxAsrRulesAudit",
+      "pass": "facts.asrRulesOff == 0 && facts.asrRulesNotConfigured == 0 && facts.asrStandardRulesWarn == 0 && facts.asrRulesAudit <= thresholds.maxAsrRulesAudit",
       "affected": "facts.asrRulesNotBlocking",
       "remediation": [
-        "Assign an attack surface reduction policy that sets every rule to block (warn is accepted where Microsoft offers it).",
+        "Assign an attack surface reduction policy that sets every rule to block. Warn is accepted where Microsoft offers it, except for the three rules of Microsoft's Standard Protection baseline: abuse of exploited vulnerable signed drivers, credential stealing from LSASS, and persistence through WMI event subscription.",
         "Record a dated plan as an exception for each rule still in audit, and raise the threshold in the profile while it runs."
       ],
       "effort": "M",
