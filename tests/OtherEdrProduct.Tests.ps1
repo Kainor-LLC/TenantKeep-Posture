@@ -6,7 +6,7 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
-    $script:Policy = { param([string] $Family, [string] $Template = '') [ordered]@{ Id = [guid]::NewGuid().ToString(); Name = $Family; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = $Family; TemplateDisplayName = $Template; Assignments = 1 } }
+    $script:Policy = { param([string] $Family, [string] $Template = '') [ordered]@{ Id = [guid]::NewGuid().ToString(); Name = $Family; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = $Family; TemplateDisplayName = $Template; Assignments = 1; Targets = @('group') } }
     $script:Windows = & $script:Policy 'baseline' 'Security Baseline for Windows 10 and later'
     $script:Edge = & $script:Policy 'baseline' 'Security Baseline for Microsoft Edge'
     $script:Defender = & $script:Policy 'baseline' 'Microsoft Defender for Endpoint Security Baseline'

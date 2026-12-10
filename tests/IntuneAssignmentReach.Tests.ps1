@@ -29,7 +29,7 @@ BeforeAll {
     # firewall on for macOS and an assigned app protection policy for iOS and Android, so that only the compliance
     # policy settings decide. -Without leaves files out.
     $script:Judge = {
-        param([object[]] $Policies, [string[]] $Without = @(), [hashtable] $Extra = @{}, [string] $Domain = 'endpoint')
+        param([object[]] $Policies, [string[]] $Without = @(), [hashtable] $Extra = @{}, [string] $Domain = 'endpoint', [object[]] $Exceptions = @())
         $files = [ordered]@{
             '09-intune-config-profiles-settings-catalog' = @([ordered]@{ Id = 'sc-mac'; Name = 'macOS hardening'; Platforms = 'macOS'; TemplateFamily = 'none'; TemplateDisplayName = $null; Assignments = 1; Targets = @('group') })
             '09-intune-policy-settings'                  = @(
@@ -47,7 +47,9 @@ BeforeAll {
         foreach ($k in $files.Keys) { ConvertTo-Json -InputObject $files[$k] -Depth 10 | Set-Content -LiteralPath (Join-Path $dir "$k.json") }
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed') -Extra @{ platforms = @('windows', 'macOS', 'iOS', 'android'); byod = 'mam' }
-        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain $Domain -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results) { $by[[string]$x.id] = $x }
+        $more = @{}
+        if ($Exceptions.Count -gt 0) { $more.Exceptions = Join-Path $dir 'exceptions.json'; ConvertTo-Json -InputObject @($Exceptions) -Depth 5 | Set-Content -LiteralPath $more.Exceptions }
+        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain $Domain -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru @more).results) { $by[[string]$x.id] = $x }
         $by
     }
     # One policy of each platform, each with the assignment count given.
@@ -110,6 +112,138 @@ Describe 'Compliance policy settings of a policy whose assignment is not known (
         foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id ($($by[$id].reason))"; $by[$id].reason | Should -Match '^09-intune-compliance-policies\.json was not collected' }
         $by = & $script:Judge (& $script:Each 1 $false) -Without '09-intune-compliance-policies'
         foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'fail' -Because "$($id): the settings file shows no policy sets it ($($by[$id].reason))" }
+    }
+}
+
+Describe 'Settings catalog policies judged one by one (EP-030, EP-048)' {
+    BeforeAll {
+        $script:MergeId = 'device_vendor_msft_defender_configuration_disablelocaladminmerge'
+        # A Windows settings catalog policy: Assignments left out when $null, Targets as given ('gone' leaves them out).
+        $script:Sc = {
+            param([string] $Id, $Assignments = 1, $Targets = @('group'))
+            $row = [ordered]@{ Id = $Id; Name = "Policy $Id"; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'none'; TemplateDisplayName = $null }
+            if ($null -ne $Assignments) { $row.Assignments = $Assignments }
+            if ($Targets -ne 'gone') { $row.Targets = @($Targets) }
+            $row
+        }
+        # One setting of a policy: Disable Local Admin Merge (_1 Yes, _0 No), or a setting no check reads.
+        $script:ScSetting = {
+            param([string] $Policy, [string] $Value)
+            $definition = $(if ($Value -eq 'other') { 'device_vendor_msft_policy_config_fixture_unread' } else { $script:MergeId })
+            [ordered]@{ PolicyId = $Policy; PolicyName = "Policy $Policy"; Platforms = 'windows10'; SettingDefinitionId = $definition; Value = $(if ($Value -eq 'other') { "$($definition)_1" } else { "$($script:MergeId)$Value" }) }
+        }
+        # The endpoint checks on the settings catalog policies and settings given, and the files of -Extra.
+        $script:Catalog = {
+            param([object[]] $Policies, [object[]] $Settings, [hashtable] $Extra = @{}, [object[]] $Exceptions = @())
+            $files = @{
+                '09-intune-config-profiles-settings-catalog' = @($Policies)
+                '09-intune-policy-settings'                  = @($Settings)
+                '09-intune-unassigned-policy-settings'       = @()
+            }
+            foreach ($k in $Extra.Keys) { $files[$k] = $Extra[$k] }
+            & $script:Judge (& $script:Each 1) -Extra $files -Exceptions $Exceptions
+        }
+        $script:Accept = { param([string] $Check, [string] $Object) [ordered]@{ check = $Check; object = $Object; justification = 'Decided'; owner = 'CISO'; approver = 'CISO'; expires = '2099-12-31' } }
+    }
+
+    # Each policy is judged on what is known of it: a policy known to reach somebody settles a check that it passes,
+    # one whose assignment is not known can only take an answer away.
+    It 'passes on a policy known to be assigned beside one that does not say how often it is assigned' {
+        $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'b' $null)) @((& $script:ScSetting 'a' '_1'), (& $script:ScSetting 'b' 'other'))
+        $by['EP-030'].status | Should -Be 'pass' -Because $by['EP-030'].reason
+    }
+
+    It 'has no answer when only the policy that does not say how often it is assigned sets it, and names that policy' {
+        $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'b' $null)) @((& $script:ScSetting 'a' 'other'), (& $script:ScSetting 'b' '_1'))
+        $by['EP-030'].status | Should -Be 'notEvaluated' -Because $by['EP-030'].reason
+        $by['EP-030'].reason | Should -Match 'Policy b'
+    }
+
+    It 'has no answer when the policy that does not say would turn a pass into a fail' {
+        $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'b' $null)) @((& $script:ScSetting 'a' '_1'), (& $script:ScSetting 'b' '_0'))
+        $by['EP-030'].status | Should -Be 'notEvaluated' -Because "policy b sets No, and may reach somebody ($($by['EP-030'].reason))"
+    }
+
+    It 'fails when neither policy sets it, whether or not each says how often it is assigned' {
+        $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'b' $null)) @((& $script:ScSetting 'a' 'other'), (& $script:ScSetting 'b' 'other'))
+        $by['EP-030'].status | Should -Be 'fail' -Because $by['EP-030'].reason
+    }
+
+    # Two policies whose reach is not known, one that turns the setting on and one that turns it off: if only the first
+    # reaches somebody the check passes, if only the second it fails. The answer is bounded by the best and the worst
+    # case, never sampled with both in or both out.
+    It 'has no answer when two policies that do not say whom they reach set it opposite ways' {
+        foreach ($case in @(@{ What = 'no Assignments'; Count = $null; Targets = @('group') }, @{ What = 'no Targets, as before 0.4.3'; Count = 1; Targets = 'gone' })) {
+            $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'u1' $case.Count $case.Targets), (& $script:Sc 'u2' $case.Count $case.Targets)) @((& $script:ScSetting 'a' 'other'), (& $script:ScSetting 'u1' '_1'), (& $script:ScSetting 'u2' '_0'))
+            $by['EP-030'].status | Should -Be 'notEvaluated' -Because "$($case.What) ($($by['EP-030'].reason))"
+        }
+    }
+
+    It 'keeps a fail that holds even at best, and accepts it where the exception covers every case' {
+        $policies = @((& $script:Sc 'a'), (& $script:Sc 'u' $null))
+        $settings = @((& $script:ScSetting 'a' '_0'), (& $script:ScSetting 'u' '_1'))
+        $by = & $script:Catalog $policies $settings
+        $by['EP-030'].status | Should -Be 'fail' -Because "policy a, known to reach somebody, sets No ($($by['EP-030'].reason))"
+        $by['EP-030'].reason | Should -Match 'Not judged'
+        $by = & $script:Catalog $policies $settings -Exceptions @(, (& $script:Accept 'EP-030' 'Policy a'))
+        $by['EP-030'].status | Should -Be 'acceptedRisk' -Because "the only policy that sets No in any case is the one accepted ($($by['EP-030'].reason))"
+        $by = & $script:Catalog $policies @((& $script:ScSetting 'a' '_0'), (& $script:ScSetting 'u' '_0')) -Exceptions @(, (& $script:Accept 'EP-030' 'Policy a'))
+        $by['EP-030'].status | Should -Be 'fail' -Because "policy u may also set No for the devices it reaches, and is not accepted ($($by['EP-030'].reason))"
+    }
+
+    # The policies whose reach is not known bear on the settings catalog checks only (alternatives.checks), and on
+    # none of the others.
+    It 'leaves the answer and the exceptions of a check that does not read the settings catalog as they are' {
+        $noMam = @{ '09-intune-app-protection-policies' = @([ordered]@{ Id = 'mam-ios'; Type = 'iosManagedAppProtection'; IsAssigned = $false }, [ordered]@{ Id = 'mam-android'; Type = 'androidManagedAppProtection'; IsAssigned = $true }) }
+        $plain = & $script:Catalog @(, (& $script:Sc 'a')) @(, (& $script:ScSetting 'a' '_1')) -Extra $noMam
+        $plain['EP-018'].status | Should -Be 'fail' -Because $plain['EP-018'].reason
+        $accepted = @($plain['EP-018'].affected | ForEach-Object { & $script:Accept 'EP-018' ([string]$_.name) })
+        foreach ($policies in @(@(, (& $script:Sc 'a')), @((& $script:Sc 'a'), (& $script:Sc 'u' $null)))) {
+            $by = & $script:Catalog $policies @(, (& $script:ScSetting 'a' '_1')) -Extra $noMam -Exceptions $accepted
+            $by['EP-018'].status | Should -Be 'acceptedRisk' -Because "with $($policies.Count) catalog policies ($($by['EP-018'].reason))"
+            $by['EP-018'].reason | Should -Not -Match 'Not judged'
+        }
+    }
+
+    # A Defender setting, as the settings catalog writes it: a choice ends in _<value>, a number is the number.
+    It 'fails when the only policy that sets a protection turns it off, whether or not it reaches anybody' {
+        $network = 'device_vendor_msft_policy_config_defender_enablenetworkprotection'
+        $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'u1' $null)) @((& $script:ScSetting 'a' 'other'), [ordered]@{ PolicyId = 'u1'; PolicyName = 'Policy u1'; Platforms = 'windows10'; SettingDefinitionId = $network; Value = "$($network)_0" })
+        $by['EP-007'].status | Should -Be 'fail' -Because "not set, or turned off ($($by['EP-007'].reason))"
+    }
+
+    It 'bounds a number set by policies that do not say whom they reach (EP-028)' {
+        $row = { param([string] $Policy, [string] $Name, [string] $Value) [ordered]@{ PolicyId = $Policy; PolicyName = "Policy $Policy"; Platforms = 'windows10'; SettingDefinitionId = "device_vendor_msft_policy_config_defender_$Name"; Value = $Value } }
+        $policies = @((& $script:Sc 'a'), (& $script:Sc 'u1' $null), (& $script:Sc 'u2' $null))
+        $high = & $row 'a' 'cloudblocklevel' 'device_vendor_msft_policy_config_defender_cloudblocklevel_2'
+        $unknown = @((& $row 'u1' 'cloudextendedtimeout' '50'), (& $row 'u2' 'cloudextendedtimeout' '10'))
+        $by = & $script:Catalog $policies @(@($high) + $unknown)
+        $by['EP-028'].status | Should -Be 'notEvaluated' -Because "50 seconds from u1 alone passes, 10 from u2 or none fails ($($by['EP-028'].reason))"
+        $by = & $script:Catalog $policies @(@($high, (& $row 'a' 'cloudextendedtimeout' '10')) + $unknown)
+        $by['EP-028'].status | Should -Be 'fail' -Because "policy a, known to reach somebody, sets 10 seconds ($($by['EP-028'].reason))"
+    }
+
+    It 'gives no pass on a policy that does not say whom it reaches' {
+        foreach ($case in @(@{ What = 'no Targets'; Policy = (& $script:Sc 'a' 1 'gone') }, @{ What = 'no Assignments'; Policy = (& $script:Sc 'a' $null) })) {
+            $by = & $script:Catalog @($case.Policy) @(, (& $script:ScSetting 'a' '_1'))
+            $by['EP-030'].status | Should -Be 'notEvaluated' -Because "$($case.What) ($($by['EP-030'].reason))"
+        }
+    }
+
+    # A policy assigned only to a Configuration Manager collection: Maester 3.0.0's helpers count such an assignment
+    # and Microsoft's Zero Trust test 41051 does not. Each check takes the reading that is harder to pass.
+    It 'gives no credit for a policy assigned only to a Configuration Manager collection, on either reader' {
+        $cm = & $script:Sc 'cm' 1 @('configurationManagerCollection')
+        $device = [ordered]@{ PolicyId = 'cm'; PolicyName = 'Policy cm'; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_defender_configuration_devicecontrol_policygroups'; Value = 'fixture' }
+        $by = & $script:Catalog @(, $cm) @((& $script:ScSetting 'cm' '_1'), $device)
+        $by['EP-030'].status | Should -Be 'fail' -Because "the count of assignments reaches somebody, the collection does not ($($by['EP-030'].reason))"
+        $by['EP-048'].status | Should -Be 'fail' -Because "Targets names only the collection ($($by['EP-048'].reason))"
+    }
+
+    It 'still counts a setting that turns a protection off in a policy assigned only to a Configuration Manager collection' {
+        $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'cm' 1 @('configurationManagerCollection+filter'))) @((& $script:ScSetting 'a' '_1'), (& $script:ScSetting 'cm' '_0'))
+        $by['EP-030'].status | Should -Be 'fail' -Because "the devices of the collection get No ($($by['EP-030'].reason))"
+        @($by['EP-030'].affected.name) | Should -Contain 'Policy cm'
     }
 }
 

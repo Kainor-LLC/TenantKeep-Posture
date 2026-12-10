@@ -410,7 +410,10 @@
         "SettingCount": 2,
         "CreatedDateTime": "2025-07-04T09:00:00Z",
         "LastModifiedDateTime": "2026-10-20T09:00:00Z",
-        "Assignments": 1
+        "Assignments": 1,
+        "Targets": [
+          "group"
+        ]
       },
       "for": "24564"
     },
@@ -455,7 +458,10 @@
         "SettingCount": 2,
         "CreatedDateTime": "2025-07-04T09:00:00Z",
         "LastModifiedDateTime": "2026-10-20T09:00:00Z",
-        "Assignments": 1
+        "Assignments": 1,
+        "Targets": [
+          "group"
+        ]
       },
       "for": "24784"
     },

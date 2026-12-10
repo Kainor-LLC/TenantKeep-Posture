@@ -66,6 +66,9 @@ function Invoke-PostureCheckEvaluation {
         A fail that stands adds the provider's notJudged sentence to its reason (which rows were left out), and an
         exception for the rows it lists does not accept it. A check the provider finds nothing to judge is not
         applicable only when every alternative finds nothing as well; otherwise it has no answer, with the reason.
+        A provider whose unknown rows bear on some of its checks only names them in alternatives.checks; every other
+        check of the domain is judged on the provider's own facts alone, with no notJudged sentence. With no list,
+        the alternatives bear on every check of the domain.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -288,6 +291,9 @@ function Invoke-PostureCheckEvaluation {
 
         # Facts.
         if (-not $df -or -not $df['available']) { $result.status = 'notEvaluated'; $result.reason = $(if ($df) { [string]$df['reason'] } else { 'No facts for this domain.' }); $result; continue }
+        # The rows the provider does not know (alternatives) bear on the checks it names in alternatives.checks, and on
+        # every check of the domain when it names none.
+        $alt = $(if ($df.Contains('alternatives') -and $df['alternatives'] -and (-not $df['alternatives'].Contains('checks') -or @($df['alternatives']['checks']) -contains $id)) { $df['alternatives'] } else { $null })
         $result.evidence = @(@($c['evidence']) + @($df['evidence']) | Select-Object -Unique)
         # A provider that sees the tenant does not hold what the check needs, whatever the profile lists.
         if ($df.Contains('notLicensed') -and $df['notLicensed'] -and $df['notLicensed'].Contains($id)) {
@@ -317,9 +323,9 @@ function Invoke-PostureCheckEvaluation {
         if ($gap.partial.Count -eq 0 -and $df.Contains('notApplicable') -and $df['notApplicable'] -and $df['notApplicable'].Contains($id)) {
             # Nothing to judge only because a row the provider does not know was left out is not known to be
             # nothing: it stands only when every alternative finds nothing to judge as well.
-            if ($df.Contains('alternatives') -and $df['alternatives']) {
-                $alsoNone = @(@($df['alternatives']['results']) | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and $_.Contains('notApplicable') -and $_['notApplicable'] -and $_['notApplicable'].Contains($id)) })
-                if ($alsoNone.Count -gt 0) { $result.status = 'notEvaluated'; $result.reason = [string]$df['alternatives']['reason']; $result; continue }
+            if ($alt) {
+                $alsoNone = @(@($alt['results']) | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and $_.Contains('notApplicable') -and $_['notApplicable'] -and $_['notApplicable'].Contains($id)) })
+                if ($alsoNone.Count -gt 0) { $result.status = 'notEvaluated'; $result.reason = [string]$alt['reason']; $result; continue }
             }
             $result.status = 'notApplicable'; $result.reason = [string]$df['notApplicable'][$id]; $result; continue
         }
@@ -345,9 +351,9 @@ function Invoke-PostureCheckEvaluation {
         }
         # A row the provider does not know the kind or state of: the answer stands only when it is the same whatever
         # the row is. An alternative that has no answer of its own (ruled out, or a fact with no value) is not the same.
-        if ($df.Contains('alternatives') -and $df['alternatives']) {
+        if ($alt) {
             $settled = $true
-            foreach ($other in @($df['alternatives']['results'])) {
+            foreach ($other in @($alt['results'])) {
                 $names = { param([string] $Key) $other -is [System.Collections.IDictionary] -and $other.Contains($Key) -and $other[$Key] -and $other[$Key].Contains($id) }
                 $answer = $null
                 if ($other -is [System.Collections.IDictionary] -and $other['available'] -ne $false -and -not (& $names 'notEvaluated') -and -not (& $names 'notApplicable')) {
@@ -358,13 +364,13 @@ function Invoke-PostureCheckEvaluation {
                 }
                 if ($null -eq $answer -or $answer -ne [bool]$passed) { $settled = $false; break }
             }
-            if (-not $settled) { $result.status = 'notEvaluated'; $result.reason = [string]$df['alternatives']['reason']; $result; continue }
+            if (-not $settled) { $result.status = 'notEvaluated'; $result.reason = [string]$alt['reason']; $result; continue }
         }
         # A fail that stands whatever the odd row is: the row was still not judged, so the reason says so, and an
         # exception for the rows that were judged does not accept it (the row left out could be affected too).
         $notJudged = $null
-        if ($df.Contains('alternatives') -and $df['alternatives'] -and -not $passed) {
-            $notJudged = $(if ($df['alternatives'].Contains('notJudged') -and $df['alternatives']['notJudged']) { [string]$df['alternatives']['notJudged'] } else { 'Some rows were not judged: TenantKeep does not know their state. The check fails whichever state they are in.' })
+        if ($alt -and -not $passed) {
+            $notJudged = $(if ($alt.Contains('notJudged') -and $alt['notJudged']) { [string]$alt['notJudged'] } else { 'Some rows were not judged: TenantKeep does not know their state. The check fails whichever state they are in.' })
         }
 
         # The rows the provider kept, and how many there are in all when it kept only the first of them.
@@ -427,9 +433,22 @@ function Invoke-PostureCheckEvaluation {
                 $label = { param($o) if ($o -is [System.Collections.IDictionary]) { [string]$o['name'] } elseif ($o.PSObject.Properties['name']) { [string]$o.name } else { [string]$o } }
                 $remaining = @($result.affected | Where-Object { (& $label $_) -notin $names })
                 $excepted = @($result.affected | Where-Object { (& $label $_) -in $names })
+                # A provider that names the checks its unknown rows bear on (alternatives.checks) lists what each of
+                # its alternatives affects too: a fail that holds whatever those rows are is accepted when the
+                # exceptions cover what every alternative lists as well. Without the list, as before, it is not.
+                $coveredEverywhere = $false
+                if ($notJudged -and $alt -and $alt.Contains('checks') -and $c.Contains('affected') -and $c['affected']) {
+                    $key = ([string]$c['affected']) -replace '^facts\.', ''
+                    $coveredEverywhere = $true
+                    foreach ($other in @($alt['results'])) {
+                        $theirs = @(if ($other -is [System.Collections.IDictionary] -and $other['affected'] -and $other['affected'].Contains($key)) { $other['affected'][$key] })
+                        $theirCount = $(if ($other -is [System.Collections.IDictionary] -and $other['affectedCounts'] -and $other['affectedCounts'].Contains($key)) { [int]$other['affectedCounts'][$key] } else { 0 })
+                        if (@($theirs | Where-Object { (& $label $_) -notin $names }).Count -gt 0 -or $theirCount -gt $theirs.Count) { $coveredEverywhere = $false }
+                    }
+                }
                 if ($excepted.Count -gt 0) {
                     $result.affected = $remaining
-                    if ($remaining.Count -eq 0 -and $unlisted -eq 0 -and -not $notJudged) {
+                    if ($remaining.Count -eq 0 -and $unlisted -eq 0 -and (-not $notJudged -or $coveredEverywhere)) {
                         $result.status = 'acceptedRisk'; $result.exception = $objectLevel
                         $result.reason = "Accepted risk for $($excepted.Count) object(s): $(@($objectLevel | ForEach-Object { "$($_.object): $($_.justification)" }) -join '; ')."
                     }

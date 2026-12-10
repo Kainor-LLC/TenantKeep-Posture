@@ -1197,8 +1197,22 @@ Describe 'Invoke-PostureCollection' {
 
         It 'counts no assignment for an exclusion whose kind is written without the leading #, as Maester 3.0.0 matches it' {
             $got = & $script:CollectExcluded 'bare-exclusion'
-            @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0].Assignments | Should -Be 0
+            $mac = @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0]
+            $mac.Assignments | Should -Be 0
+            @($mac.Targets) | Should -Be @('groupExcluded') -Because 'Targets reads the exclusion the way the count does'
             foreach ($id in 'EP-016', 'EP-018', 'DEV-027') { $got.By[$id].status | Should -Be 'fail' -Because "$id ($($got.By[$id].reason))" }
+        }
+
+        # A Configuration Manager collection: Maester 3.0.0's helpers count it as reaching somebody, Microsoft's Zero
+        # Trust test 41051 does not. The file keeps Maester's count and the kind; a check that gives credit for an
+        # assigned settings catalog policy reads the kind and gives it none.
+        It 'keeps the count and the kind of a policy assigned only to a Configuration Manager collection, and EP-016 gives it no credit' {
+            $got = & $script:CollectExcluded 'cm-only'
+            $sc = @((& $got.Read '09-intune-config-profiles-settings-catalog') | Where-Object Id -EQ 'sc5')[0]
+            $sc.Assignments | Should -Be 1 -Because 'Maester 3.0.0 counts the collection'
+            @($sc.Targets) | Should -Be @('configurationManagerCollection')
+            @((& $got.Read '09-intune-policy-settings') | Where-Object PolicyId -EQ 'sc5').Count | Should -BeGreaterThan 0 -Because 'its settings are saved with the assigned ones, for the checks that count a setting that turns something off'
+            $got.By['EP-016'].status | Should -Be 'fail' -Because "Gatekeeper and the firewall are set only in a policy for a Configuration Manager collection ($($got.By['EP-016'].reason))"
         }
     }
 

@@ -17,6 +17,13 @@ function Get-PostureEndpointFact {
         Profile read: platforms, identityModel, byod, thirdParty.edr, and licenses (IntuneSuite) for EP-050 only when
         01-subscribed-skus, which says whether Endpoint Privilege Management is held, was read whole and lists no
         subscription.
+
+        Settings catalog policies are judged one by one. A policy whose row does not say whom it reaches is left out
+        of the facts, and they are worked out twice more, given as alternatives for the checks it bears on: at best
+        (-UnknownReachAs Credit: its settings count toward what a check asks for, and nothing it turns off counts) and
+        at worst (-UnknownReachAs Penalty: what it turns off counts, and nothing it sets counts toward a check). An
+        answer stands only where all three agree (Invoke-PostureCheckEvaluation): a fail when even the best case
+        fails, a pass when even the worst case passes.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -24,7 +31,8 @@ function Get-PostureEndpointFact {
         [Parameter(Mandatory)] [string] $Evidence,
         [Parameter()] [System.Collections.IDictionary] $OrgProfile = @{},
         [Parameter()] [System.Collections.IDictionary] $Thresholds = @{},
-        [Parameter()] [datetime] $AsOf = [datetime]::UtcNow
+        [Parameter()] [datetime] $AsOf = [datetime]::UtcNow,
+        [Parameter(DontShow)] [ValidateSet('Credit', 'Penalty')] [string] $UnknownReachAs
     )
 
     $ErrorActionPreference = 'Stop'
@@ -52,18 +60,56 @@ function Get-PostureEndpointFact {
 
     $catalog = & $load '09-intune-config-profiles-settings-catalog'
     if ($null -eq $catalog) { return @{ available = $false; reason = 'No Intune policy evidence in the folder (Invoke-PostureCollection -Collector Intune).' } }
-    $assigned = @(& $rows $catalog | Where-Object { [int](Get-PostureValue $_ 'Assignments') -gt 0 })
-    # A policy that does not say how often it is assigned, or which template it comes from, could be the one asked for.
-    $catalogKnown = (Test-PostureRowValue @(& $rows $catalog) 'Assignments') -and (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily', 'TemplateDisplayName')
-    $known = { param($Answer) if ($catalogKnown) { $Answer } else { $null } }
+    # Whom each settings catalog policy reaches, from its count of assignments (Assignments, which counts a
+    # Configuration Manager collection as Maester 3.0.0 does) and the kind of each target (Targets):
+    #   reaches  a group, all users or all devices, with a filter or without, or a kind the collector does not know
+    #            beside no collection (the collector counts such a kind, as Maester does);
+    #   cmOnly   counted, but its targets are Configuration Manager collections and excluded groups alone;
+    #   none     no assignment that reaches anybody;
+    #   unknown  the row does not say its count, or not its targets, or names a collection beside a target whose kind
+    #            is not known, so whether it reaches somebody beyond the collection is not known.
+    # Maester's helpers count a collection as reaching somebody; Microsoft's Zero Trust test 41051 does not. Each check
+    # takes the reading that is harder to pass: a policy counts toward a setting a check asks for only when it
+    # reaches (cmOnly does not), and a setting that turns a protection off or sets it lower counts from a policy that
+    # reaches or is cmOnly, because the devices of the collection get it. (verify) Microsoft uses a collection as the
+    # target of the endpoint security policies for devices Configuration Manager manages (tenant attach).
+    # An unknown policy is left out here. The alternatives (at the end) count it toward what a check asks for only
+    # (-UnknownReachAs Credit, the best case) or toward what turns a protection off only (Penalty, the worst case).
+    $reachOf = {
+        param($Policy)
+        if (-not (Test-PostureRowValue @($Policy) 'Assignments')) { return 'unknown' }
+        $n = 0
+        if (-not [int]::TryParse([string](Get-PostureValue $Policy 'Assignments'), [ref]$n) -or $n -lt 0) { return 'unknown' }
+        if ($n -eq 0) { return 'none' }
+        if (-not (Test-PostureRowValue @($Policy) 'Targets')) { return 'unknown' }
+        $kinds = @(@(Get-PostureValue $Policy 'Targets') | Where-Object { $_ } | ForEach-Object { ([string]$_) -replace '\+filter$', '' })
+        if (@($kinds | Where-Object { $_ -in 'group', 'allUsers', 'allDevices' }).Count -gt 0) { return 'reaches' }
+        $other = @($kinds | Where-Object { $_ -notin 'groupExcluded', 'configurationManagerCollection' })
+        if ($kinds -contains 'configurationManagerCollection') { return $(if ($other.Count -gt 0) { 'unknown' } else { 'cmOnly' }) }
+        # Counted, with no kind that reaches: one the collector does not know reaches, as it counted it; with none,
+        # the count and the targets disagree.
+        $(if ($other.Count -gt 0) { 'reaches' } else { 'unknown' })
+    }
+    $policyById = @{}; $reachById = @{}
+    foreach ($p in @(& $rows $catalog)) { $policyId = [string](Get-PostureValue $p 'Id'); $policyById[$policyId] = $p; if ($policyId) { $reachById[$policyId] = & $reachOf $p } }
+    # Whether a policy's settings count, in this run, toward what a check asks for ($creditIn) and toward what turns a
+    # protection off or sets it lower ($penaltyIn).
+    $creditIn = { param([string] $Reach) $Reach -eq 'reaches' -or ($Reach -eq 'unknown' -and $UnknownReachAs -eq 'Credit') }
+    $penaltyIn = { param([string] $Reach) $Reach -in 'reaches', 'cmOnly' -or ($Reach -eq 'unknown' -and $UnknownReachAs -eq 'Penalty') }
+    # A setting row: its policy's reach, unknown when it names no policy in the list.
+    $rowReach = { param($Row) $rowPolicy = [string](Get-PostureValue $Row 'PolicyId'); if ($rowPolicy -and $reachById.ContainsKey($rowPolicy)) { $reachById[$rowPolicy] } else { 'unknown' } }
+    $unknownPolicies = @(& $rows $catalog | Where-Object { (& $reachOf $_) -eq 'unknown' })
+    $assigned = @(& $rows $catalog | Where-Object { & $creditIn (& $reachOf $_) })
+    $creditedPolicies = $assigned.Count
+    # A policy that does not say which template it comes from could be the one asked for.
+    $templatesSaid = Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily', 'TemplateDisplayName'
+    $known = { param($Answer) if ($templatesSaid) { $Answer } else { $null } }
     # A policy's technologies and platforms, for the checks that ask for a policy of one kind on one platform, as
     # Microsoft's Zero Trust Assessment does (EP-003, EP-005, EP-017, EP-033 to EP-035). A policy that does not say
     # its platforms, or its technologies where they count, could be the one asked for.
-    $platformsKnown = $catalogKnown -and (Test-PostureRowValue @(& $rows $catalog) 'Id', 'Platforms')
+    $platformsKnown = $templatesSaid -and (Test-PostureRowValue @(& $rows $catalog) 'Id', 'Platforms')
     $techKnown = $platformsKnown -and (Test-PostureRowPresent @(& $rows $catalog) 'Technologies')
     $flags = { param($Policy) @(([string](Get-PostureValue $Policy 'Technologies')) -split '\s*,\s*' | Where-Object { $_ }) }
-    $policyById = @{}
-    foreach ($p in @(& $rows $catalog)) { $policyById[[string](Get-PostureValue $p 'Id')] = $p }
     # An assigned policy of the template family on the platform (a word of Platforms), with every technology named.
     $assignedOf = {
         param([string] $Family, [string] $Platform, [string[]] $Technologies = @())
@@ -119,8 +165,8 @@ function Get-PostureEndpointFact {
     if ($epmHeld -eq $false) { $notApplicable['EP-050'] = 'No enabled subscription includes Endpoint Privilege Management (the Intune-EPM service plan).' }
     elseif ($null -eq $epmHeld) { $notEvaluated['EP-050'] = "Whether the tenant holds Endpoint Privilege Management is not known: $epmUnknown" }
     $epm = @(& $rows $catalog | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityEndpointPrivilegeManagement' })
-    $epmKnown = (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily') -and (Test-PostureRowValue $epm 'TemplateDisplayName', 'Assignments')
-    $epmOf = { param([string] $Kind) if (@($epm | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match $Kind -and [int](Get-PostureValue $_ 'Assignments') -gt 0 }).Count -gt 0) { $true } elseif ($epmKnown) { $false } else { $null } }
+    $epmKnown = (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily') -and (Test-PostureRowValue $epm 'TemplateDisplayName') -and -not @($epm | Where-Object { (& $reachOf $_) -eq 'unknown' -and $UnknownReachAs -ne 'Credit' }).Count
+    $epmOf = { param([string] $Kind) if (@($epm | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match $Kind -and (& $creditIn (& $reachOf $_)) }).Count -gt 0) { $true } elseif ($epmKnown) { $false } else { $null } }
     $facts.epmSettingsAssigned = & $epmOf '(?i)elevation settings'
     $facts.epmRulesAssigned = & $epmOf '(?i)elevation rules'
 
@@ -129,17 +175,27 @@ function Get-PostureEndpointFact {
     $templates = & $load '09-intune-config-profiles-templates'
     $templatesKnown = $null -ne $templates -and (Test-PostureRowValue @(& $rows $templates) 'Type', 'Assignments')
 
-    # Settings catalog rows: every match is "some assigned policy sets this".
+    # Settings catalog rows: every match is "some policy that reaches somebody sets this" (the rows of $win and $mac),
+    # and a setting that turns a protection off or sets it lower is read from every policy whose devices get it (the
+    # rows of $winAny), Configuration Manager collections too ($reachOf).
     $settings = & $load '09-intune-policy-settings'
     $settingIds = @('EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-008', 'EP-009', 'EP-010', 'EP-011', 'EP-012', 'EP-013', 'EP-015', 'EP-016', 'EP-017', 'EP-026', 'EP-027', 'EP-028', 'EP-029', 'EP-030', 'EP-031', 'EP-032', 'EP-033', 'EP-036', 'EP-047', 'EP-048', 'EP-049')
+    $creditedRows = 0
     if ($null -eq $settings) { & $missing $settingIds '09-intune-policy-settings' }
     # A setting row that does not say its definition or its platforms, or does not carry its value (empty for a kind
-    # of setting the collector does not read), could be the one asked for. So could a policy of the catalog.
-    elseif (-not $catalogKnown -or -not (Test-PostureRowValue @(& $rows $settings) 'SettingDefinitionId') -or -not (Test-PostureRowPresent @(& $rows $settings) 'Value', 'Platforms')) { foreach ($id in $settingIds) { $notEvaluated[$id] = "A row of 09-intune-policy-settings.json does not say its setting, its platforms or its value, or a policy does not say how often it is assigned. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
+    # of setting the collector does not read), could be the one asked for. So could a policy of the catalog that does
+    # not say its template.
+    elseif (-not $templatesSaid -or -not (Test-PostureRowValue @(& $rows $settings) 'SettingDefinitionId') -or -not (Test-PostureRowPresent @(& $rows $settings) 'Value', 'Platforms')) { foreach ($id in $settingIds) { $notEvaluated[$id] = "A row of 09-intune-policy-settings.json does not say its setting, its platforms or its value, or a policy does not say its template. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
     else {
-        $all = @(& $rows $settings)
+        # Every row saved, for EP-048 and EP-049, which read whom each policy reaches themselves.
+        $saved = @(& $rows $settings)
+        $all = @($saved | Where-Object { & $creditIn (& $rowReach $_) })
+        $creditedRows = $all.Count
         $win = @($all | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)windows' })
         $mac = @($all | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)macos' })
+        $winAny = @($saved | Where-Object { (& $penaltyIn (& $rowReach $_)) -and [string](Get-PostureValue $_ 'Platforms') -match '(?i)windows' })
+        $winUnknown = @($saved | Where-Object { (& $rowReach $_) -eq 'unknown' -and [string](Get-PostureValue $_ 'Platforms') -match '(?i)windows' })
+        $hasWinAny = { param([string] $IdPattern, [string] $ValuePattern = '.') @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [string](Get-PostureValue $_ 'Value') -match $ValuePattern }).Count -gt 0 }
         $hasWin = { param([string] $IdPattern, [string] $ValuePattern = '.') @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [string](Get-PostureValue $_ 'Value') -match $ValuePattern }).Count -gt 0 }
         $hasMac = { param([string] $IdPattern, [string] $ValuePattern = '.') @($mac | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [string](Get-PostureValue $_ 'Value') -match $ValuePattern }).Count -gt 0 }
 
@@ -189,7 +245,7 @@ function Get-PostureEndpointFact {
         # EP-048 (Zero Trust 41051) and EP-049 (41119): policies that reach nobody. The settings of assigned policies, and
         # those of unassigned ones, which the collector saves for these two checks alone.
         $drafts = & $load '09-intune-unassigned-policy-settings'
-        $bothRows = @($all + @(& $rows $drafts))
+        $bothRows = @($saved + @(& $rows $drafts))
         $everyKnown = $platformsKnown -and (Test-PostureRowValue $bothRows 'PolicyId', 'SettingDefinitionId')
         if ($null -eq $drafts) { & $missing @('EP-048', 'EP-049') '09-intune-unassigned-policy-settings' }
         elseif (-not $everyKnown) { foreach ($id in 'EP-048', 'EP-049') { $notEvaluated[$id] = "A settings catalog policy does not say its id, or a setting does not say its policy. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
@@ -235,8 +291,11 @@ function Get-PostureEndpointFact {
         $avOff = [System.Collections.Generic.List[object]]::new()
         $everyAv = {
             param([string] $Ids, [string] $IdPattern, [scriptblock] $Accept, [string] $Label)
-            $set = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern })
-            $bad = @($set | Where-Object { -not (& $Accept ([string](Get-PostureValue $_ 'Value'))) })
+            # Accepted from a policy that reaches somebody; turned off or set lower by any policy whose devices get it.
+            # A row counts as set when its value is one the check accepts, or is not read (it could be): a value the
+            # check refuses never helps, even in the best case.
+            $set = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and (-not [string](Get-PostureValue $_ 'Value') -or (& $Accept ([string](Get-PostureValue $_ 'Value')))) })
+            $bad = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not (& $Accept ([string](Get-PostureValue $_ 'Value'))) })
             $unread = @($bad | Where-Object { -not [string](Get-PostureValue $_ 'Value') })
             foreach ($b in @($bad | Where-Object { [string](Get-PostureValue $_ 'Value') })) { $avOff.Add(@{ ids = $Ids; label = $Label; policy = [string](Get-PostureValue $b 'PolicyName') }) }
             # An empty value is a kind of setting the collector does not read: it could be either.
@@ -270,38 +329,51 @@ function Get-PostureEndpointFact {
         $affected.avWatchGaps = @(& $avList 'EP-027' @(@('behaviour monitoring', $facts.avBehaviorMonitoring), @('scanning in both directions', $facts.avBothDirections)))
         # cloudblocklevel: 0 is the default, 2 High, 4 High Plus, 6 zero tolerance.
         $facts.avCloudBlockHigh = & $everyAv 'EP-028' 'defender_cloudblocklevel$' (& $choice '_(2|4|6)$') 'cloud block level High'
-        # Numbers (a timeout in seconds, an interval in hours, days of retention): the weakest value an assigned policy
-        # sets is the one judged, and none set reads as 0, which no threshold accepts.
-        $numbers = { param([string] $IdPattern) @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern } | ForEach-Object { $n = 0; if ([int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n)) { $n } }) }
+        # Numbers (a timeout in seconds, an interval in hours, days of retention): the weakest value a policy whose
+        # devices get it sets is the one judged, and none set by a policy that reaches somebody reads as 0, which no
+        # threshold accepts.
+        $numbers = { param([string] $IdPattern, [object[]] $From = $winAny) @($From | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern } | ForEach-Object { $n = 0; if ([int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n)) { $n } }) }
+        $setBy = { param([string] $IdPattern) @(& $numbers $IdPattern $win).Count -gt 0 }
+        # In the best case, a policy whose reach is not known adds its number only where no policy known to reach
+        # somebody sets it (otherwise leaving it out is best), and then the one most favourable to the check ($Pick).
+        $bestUnknown = {
+            param([string] $IdPattern, [scriptblock] $Pick)
+            if ($UnknownReachAs -ne 'Credit' -or @(& $numbers $IdPattern @($win | Where-Object { (& $rowReach $_) -ne 'unknown' })).Count -gt 0) { return }
+            $offered = @(& $numbers $IdPattern $winUnknown)
+            if ($offered.Count -gt 0) { & $Pick $offered }
+        }
         # The policies whose number falls short, by name, once the check's own threshold is known.
         $short = {
             param([string] $IdPattern, [string] $Label, [scriptblock] $Enough)
-            @($win | Where-Object { $n = 0; [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n) -and -not (& $Enough $n) } | ForEach-Object { [ordered]@{ name = $Label; detail = "the policy $([string](Get-PostureValue $_ 'PolicyName')) sets it to $(Get-PostureValue $_ 'Value')" } })
+            @($winAny | Where-Object { $n = 0; [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n) -and -not (& $Enough $n) } | ForEach-Object { [ordered]@{ name = $Label; detail = "the policy $([string](Get-PostureValue $_ 'PolicyName')) sets it to $(Get-PostureValue $_ 'Value')" } })
         }
         # A row with no value (a kind of setting the collector does not read) could be lower: with none of the others
         # short, there is no answer.
-        $unreadNumber = { param([string] $IdPattern) @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not [string](Get-PostureValue $_ 'Value') }).Count -gt 0 }
-        $timeouts = @(& $numbers 'defender_cloudextendedtimeout$')
-        $facts.avCloudTimeoutSeconds = $(if ($timeouts.Count) { [int]($timeouts | Measure-Object -Minimum).Minimum } else { 0 })
-        $affected.avCloudGaps = @(@(& $avList 'EP-028' @(, @('cloud block level High', $facts.avCloudBlockHigh))) + @($(if ($timeouts.Count -eq 0) { [ordered]@{ name = 'cloud extended timeout'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_cloudextendedtimeout$' 'cloud extended timeout' { param($n) $n -ge [int]$t.minCloudTimeoutSeconds }))
-        if ((& $unreadNumber 'defender_cloudextendedtimeout$') -and ($timeouts.Count -eq 0 -or $facts.avCloudTimeoutSeconds -ge [int]$t.minCloudTimeoutSeconds)) { $facts.avCloudTimeoutSeconds = $null }
+        $unreadNumber = { param([string] $IdPattern) @(@($win) + @($winAny) | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not [string](Get-PostureValue $_ 'Value') }).Count -gt 0 }
+        $timeouts = @(@(& $numbers 'defender_cloudextendedtimeout$') + @(& $bestUnknown 'defender_cloudextendedtimeout$' { param($Offered) ($Offered | Measure-Object -Maximum).Maximum }))
+        $timeoutSet = & $setBy 'defender_cloudextendedtimeout$'
+        $facts.avCloudTimeoutSeconds = $(if ($timeoutSet) { [int]($timeouts | Measure-Object -Minimum).Minimum } else { 0 })
+        $affected.avCloudGaps = @(@(& $avList 'EP-028' @(, @('cloud block level High', $facts.avCloudBlockHigh))) + @($(if (-not $timeoutSet) { [ordered]@{ name = 'cloud extended timeout'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_cloudextendedtimeout$' 'cloud extended timeout' { param($n) $n -ge [int]$t.minCloudTimeoutSeconds }))
+        if ((& $unreadNumber 'defender_cloudextendedtimeout$') -and (-not $timeoutSet -or $facts.avCloudTimeoutSeconds -ge [int]$t.minCloudTimeoutSeconds)) { $facts.avCloudTimeoutSeconds = $null }
         $facts.avSignaturesBeforeScan = & $everyAv 'EP-029' 'defender_checkforsignaturesbeforerunningscan$' (& $choice '_1$') 'signatures checked before a scan'
         # 0 is no interval of its own (Windows Update decides), so it is the weakest; otherwise the longest is.
-        $intervals = @(& $numbers 'defender_signatureupdateinterval$')
-        $facts.avSignatureIntervalHours = $(if ($intervals.Count -eq 0 -or $intervals -contains 0) { 0 } else { [int]($intervals | Measure-Object -Maximum).Maximum })
-        if ((& $unreadNumber 'defender_signatureupdateinterval$') -and ($intervals.Count -eq 0 -or ($facts.avSignatureIntervalHours -ge 1 -and $facts.avSignatureIntervalHours -le [int]$t.maxSignatureIntervalHours))) { $facts.avSignatureIntervalHours = $null }
-        $affected.avSignatureGaps = @(@(& $avList 'EP-029' @(, @('signatures checked before a scan', $facts.avSignaturesBeforeScan))) + @($(if ($intervals.Count -eq 0) { [ordered]@{ name = 'signature update interval'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_signatureupdateinterval$' 'signature update interval' { param($n) $n -ge 1 -and $n -le [int]$t.maxSignatureIntervalHours }))
+        $intervals = @(@(& $numbers 'defender_signatureupdateinterval$') + @(& $bestUnknown 'defender_signatureupdateinterval$' { param($Offered) $positive = @($Offered | Where-Object { $_ -gt 0 } | Sort-Object); if ($positive.Count) { $positive[0] } else { 0 } }))
+        $intervalSet = & $setBy 'defender_signatureupdateinterval$'
+        $facts.avSignatureIntervalHours = $(if (-not $intervalSet -or $intervals -contains 0) { 0 } else { [int]($intervals | Measure-Object -Maximum).Maximum })
+        if ((& $unreadNumber 'defender_signatureupdateinterval$') -and (-not $intervalSet -or ($facts.avSignatureIntervalHours -ge 1 -and $facts.avSignatureIntervalHours -le [int]$t.maxSignatureIntervalHours))) { $facts.avSignatureIntervalHours = $null }
+        $affected.avSignatureGaps = @(@(& $avList 'EP-029' @(, @('signatures checked before a scan', $facts.avSignaturesBeforeScan))) + @($(if (-not $intervalSet) { [ordered]@{ name = 'signature update interval'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_signatureupdateinterval$' 'signature update interval' { param($n) $n -ge 1 -and $n -le [int]$t.maxSignatureIntervalHours }))
         # Local admin merge off (EP-030, Zero Trust 41119): an assigned policy turns it off, and none turns it back on for
         # the devices it reaches.
-        $facts.avLocalAdminMergeOff = (& $hasWin 'defender_configuration_disablelocaladminmerge$' '_1$') -and -not (& $hasWin 'defender_configuration_disablelocaladminmerge$' '_0$')
-        $affected.avLocalAdminMergeOn = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'defender_configuration_disablelocaladminmerge$' -and [string](Get-PostureValue $_ 'Value') -match '_0$' } | ForEach-Object { [string](Get-PostureValue $_ 'PolicyName') } | Sort-Object -Unique | ForEach-Object { [ordered]@{ name = $_; detail = 'sets Disable Local Admin Merge to No, so local administrators can add exclusions' } })
+        $facts.avLocalAdminMergeOff = (& $hasWin 'defender_configuration_disablelocaladminmerge$' '_1$') -and -not (& $hasWinAny 'defender_configuration_disablelocaladminmerge$' '_0$')
+        $affected.avLocalAdminMergeOn = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'defender_configuration_disablelocaladminmerge$' -and [string](Get-PostureValue $_ 'Value') -match '_0$' } | ForEach-Object { [string](Get-PostureValue $_ 'PolicyName') } | Sort-Object -Unique | ForEach-Object { [ordered]@{ name = $_; detail = 'sets Disable Local Admin Merge to No, so local administrators can add exclusions' } })
         # daystoretaincleanedmalware: a number of days, and 0 keeps quarantined items until someone removes them
         # (verify the meaning of 0 against the policy CSP on a device). The shortest a policy keeps them is judged.
-        $retained = @(& $numbers 'defender_daystoretaincleanedmalware$')
+        $retained = @(@(& $numbers 'defender_daystoretaincleanedmalware$') + @(& $bestUnknown 'defender_daystoretaincleanedmalware$' { param($Offered) if ($Offered -contains 0) { 0 } else { ($Offered | Measure-Object -Maximum).Maximum } }))
+        $retainedSet = & $setBy 'defender_daystoretaincleanedmalware$'
         $days = @($retained | Where-Object { $_ -ne 0 })
-        $facts.avQuarantineKeptForever = $retained.Count -gt 0 -and $days.Count -eq 0
-        $facts.avQuarantineDays = $(if ($days.Count) { [int]($days | Measure-Object -Minimum).Minimum } else { 0 })
-        if ((& $unreadNumber 'defender_daystoretaincleanedmalware$') -and ($retained.Count -eq 0 -or $facts.avQuarantineKeptForever -or $facts.avQuarantineDays -ge [int]$t.minQuarantineDays)) { $facts.avQuarantineKeptForever = $null; $facts.avQuarantineDays = $null }
+        $facts.avQuarantineKeptForever = $retainedSet -and $days.Count -eq 0
+        $facts.avQuarantineDays = $(if ($retainedSet -and $days.Count) { [int]($days | Measure-Object -Minimum).Minimum } else { 0 })
+        if ((& $unreadNumber 'defender_daystoretaincleanedmalware$') -and (-not $retainedSet -or $facts.avQuarantineKeptForever -or $facts.avQuarantineDays -ge [int]$t.minQuarantineDays)) { $facts.avQuarantineKeptForever = $null; $facts.avQuarantineDays = $null }
         $affected.avQuarantineShort = @(& $short 'defender_daystoretaincleanedmalware$' 'days to retain cleaned malware' { param($n) $n -eq 0 -or $n -ge [int]$t.minQuarantineDays })
         $facts.networkProtectionBlock = & $everyAv 'EP-007' 'defender_enablenetworkprotection$' (& $choice '_1$') 'network protection in block mode'
         $affected.networkProtectionGaps = @(& $avList 'EP-007' @(, @('network protection in block mode', $facts.networkProtectionBlock)))
@@ -324,7 +396,7 @@ function Get-PostureEndpointFact {
         $facts.asrRulesOff = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'off' }).Count
         $facts.asrRulesNotConfigured = @($asrRules | Where-Object { -not $state.ContainsKey($_) }).Count
         $affected.asrRulesNotBlocking = @($asrRules | Where-Object { -not $state.ContainsKey($_) -or $state[$_] -notin @('block', 'warn') } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ($state.ContainsKey($_)) { $state[$_] } else { 'not configured' }) } })
-        $exclusions = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
+        $exclusions = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
         $facts.asrExclusions = $exclusions.Count
         $affected.asrExclusions = $exclusions
 
@@ -358,7 +430,7 @@ function Get-PostureEndpointFact {
                     $id = [string](Get-PostureValue $_ 'PolicyId')
                     if (-not $id) { return $false }
                     $p = $policyById[$id]
-                    if ($null -eq $p -or [int](Get-PostureValue $p 'Assignments') -le 0) { return $false }
+                    if ($null -eq $p -or -not (& $creditIn (& $reachOf $p))) { return $false }
                     $has = & $flags $p
                     -not @($All | Where-Object { $_ -notin $has }).Count -and ($Any.Count -eq 0 -or @($Any | Where-Object { $_ -in $has }).Count -gt 0)
                 })
@@ -1148,5 +1220,36 @@ function Get-PostureEndpointFact {
         $affected.defenderEndpointActionsStuck = @(@(& $told 'actionWaiting' 'alert whose investigation waits for approval' 'alerts whose investigation waits for approval') + @(& $told 'actionUnfinished' 'alert whose investigation failed or stopped part way' 'alerts whose investigation failed or stopped part way'))
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; reasons = $reasons; evidence = @('09-intune-config-profiles-settings-catalog.json', '09-intune-policy-settings.json') }
+    # Settings catalog policies that do not say whom they reach ($reachOf), and setting rows that name no policy in the
+    # list: the facts at best and at worst, for the checks that read the settings catalog. With no policy, or no
+    # setting, known to reach anybody, an answer on the settings catalog rests on them alone: a fail stands and says
+    # it was judged without them, and a pass is none.
+    $alternatives = $null; $partial = @{}
+    # The checks whose answer turns on whom a settings catalog policy reaches. EP-048 and EP-049 read that from Targets
+    # alone, which the policy's row has whatever its count says.
+    $catalogIds = @(@('EP-001', 'EP-034', 'EP-035', 'EP-050') + @($settingIds | Where-Object { $_ -notin 'EP-048', 'EP-049' }))
+    $strayRows = @(& $rows $settings | Where-Object { $rowPolicy = [string](Get-PostureValue $_ 'PolicyId'); -not ($rowPolicy -and $reachById.ContainsKey($rowPolicy)) })
+    if (-not $UnknownReachAs -and ($unknownPolicies.Count -gt 0 -or $strayRows.Count -gt 0)) {
+        $named = @($unknownPolicies | Select-Object -First 5 | ForEach-Object { $policyName = [string](Get-PostureValue $_ 'Name'); if ($policyName) { $policyName } else { [string](Get-PostureValue $_ 'Id') } })
+        $more = $(if ($unknownPolicies.Count -gt 5) { " and $($unknownPolicies.Count - 5) more" } else { '' })
+        $parts = @(
+            $(if ($unknownPolicies.Count -gt 0) { "$($unknownPolicies.Count) settings catalog $(if ($unknownPolicies.Count -eq 1) { 'policy' } else { 'policies' }) in 09-intune-config-profiles-settings-catalog.json $(if ($unknownPolicies.Count -eq 1) { 'does' } else { 'do' }) not say whom $(if ($unknownPolicies.Count -eq 1) { 'it reaches' } else { 'they reach' }), in the count of assignments or the kinds of targets ($($named -join ', ')$more)" })
+            $(if ($strayRows.Count -gt 0) { "$($strayRows.Count) $(if ($strayRows.Count -eq 1) { 'row' } else { 'rows' }) of 09-intune-policy-settings.json name no policy in that list" })
+        ) | Where-Object { $_ }
+        $said = $parts -join ', and '
+        $alternatives = @{
+            reason    = "$said, and the answer turns on whether $(if (($unknownPolicies.Count + $strayRows.Count) -eq 1) { 'it reaches' } else { 'they reach' }) anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)); if the answer stays, check the policy's assignments in Intune."
+            notJudged = "Not judged: $said. The check fails whether or not $(if (($unknownPolicies.Count + $strayRows.Count) -eq 1) { 'it reaches' } else { 'they reach' }) anybody."
+            results   = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case })
+            # Only the checks that read the settings catalog: the others keep their answers and their exceptions.
+            checks    = $catalogIds
+        }
+        if ($creditedPolicies -eq 0 -or ($null -ne $settings -and $creditedRows -eq 0)) {
+            foreach ($id in $catalogIds) {
+                $partial[$id] = @{ note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."; noAnswer = "No answer: $said, and no other policy or setting is known to reach anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+            }
+        }
+    }
+
+    return @{ alternatives = $alternatives; partial = $partial; available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; reasons = $reasons; evidence = @('09-intune-config-profiles-settings-catalog.json', '09-intune-policy-settings.json') }
 }

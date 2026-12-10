@@ -1117,7 +1117,7 @@ Describe 'The rest of the Defender Antivirus policy (catalog 2026.11.3)' {
                     @{ PolicyId = 'p1'; PolicyName = 'Antivirus'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; Platforms = 'windows10'; SettingDefinitionId = $full; Value = $(if ($value -match '^_') { "$full$value" } else { $value }) }
                 })
             ConvertTo-Json -InputObject @($rows) -Depth 5 | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
-            ConvertTo-Json -InputObject @(@{ Id = 'p1'; Name = 'Antivirus'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 13; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1 }) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
+            ConvertTo-Json -InputObject @(@{ Id = 'p1'; Name = 'Antivirus'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 13; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1; Targets = @('group') }) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
             '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
             $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
@@ -1195,7 +1195,7 @@ Describe 'The rest of the Defender Antivirus policy (catalog 2026.11.3)' {
         New-Item -ItemType Directory -Path $dir | Out-Null
         $id = 'device_vendor_msft_defender_configuration_disablelocaladminmerge'
         $row = { param([string] $Policy, [string] $Value) @{ PolicyId = $Policy; PolicyName = $Policy; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; Platforms = 'windows10'; SettingDefinitionId = $id; Value = "$id$Value" } }
-        $policy = { param([string] $Policy) @{ Id = $Policy; Name = $Policy; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 1; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1 } }
+        $policy = { param([string] $Policy) @{ Id = $Policy; Name = $Policy; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 1; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1; Targets = @('group') } }
         ConvertTo-Json -InputObject @((& $row 'p1' '_1'), (& $row 'p2' '_0')) -Depth 5 | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
         ConvertTo-Json -InputObject @((& $policy 'p1'), (& $policy 'p2')) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
         '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
@@ -1459,7 +1459,7 @@ Describe 'Endpoint security policies and Apple update policies (Zero Trust 24540
     BeforeAll {
         $script:Pol = {
             param([string] $Id, [string] $Platforms, [string] $Technologies, [string] $Family = 'none', [int] $Assignments = 1)
-            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = $Technologies; TemplateFamily = $Family; TemplateDisplayName = $(if ($Family -eq 'none') { $null } else { $Family }); SettingCount = 3; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments }
+            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = $Technologies; TemplateFamily = $Family; TemplateDisplayName = $(if ($Family -eq 'none') { $null } else { $Family }); SettingCount = 3; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments; Targets = @('group') }
         }
         $script:Set = { param($Policy, [string] $Id, [string] $Value) @{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $Id; Value = $Value } }
         $script:Tpl = { param([string] $Type, [int] $Assignments = 1) @{ Id = "tpl-$Type"; DisplayName = $Type; Type = $Type; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments } }
@@ -1715,7 +1715,7 @@ Describe 'EP-036: App Control for Business enforced on Windows (Zero Trust 41052
         $script:AcOption = "$($script:AcPrefix)_policies_{policyguid}_policiesoptions"
         $script:AcPolicy = {
             param([string] $Id, [int] $Assignments = 1, [string] $Platforms = 'windows10')
-            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = 'mdm'; TemplateFamily = 'endpointSecurityApplicationControl'; TemplateDisplayName = 'App Control for Business'; SettingCount = 2; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments }
+            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = 'mdm'; TemplateFamily = 'endpointSecurityApplicationControl'; TemplateDisplayName = 'App Control for Business'; SettingCount = 2; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments; Targets = @('group') }
         }
         $script:AcRow = { param($Policy, [string] $Id, $Value) @{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $Id; Value = $Value; Secret = $false } }
         # The built-in controls, with trust of Windows components enforced (enabled) or audit only.

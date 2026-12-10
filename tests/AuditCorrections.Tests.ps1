@@ -183,7 +183,7 @@ Describe 'Defender Antivirus, every assigned policy (EP-005, EP-007, EP-026 to E
         $script:Pick = { param([string] $Policy, [string] $Setting, [string] $Suffix) & $script:Set $Policy $Setting "device_vendor_msft_policy_config_defender_$($Setting)_$Suffix" }
         $script:Av = {
             param([string] $Id, [object[]] $Rows)
-            $catalog = @('all', 'pilot' | ForEach-Object { @{ Id = $_; Name = $_; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; Assignments = 1 } })
+            $catalog = @('all', 'pilot' | ForEach-Object { @{ Id = $_; Name = $_; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; Assignments = 1; Targets = @('group') } })
             & $script:Judge $Id 'endpoint' @{ '09-intune-config-profiles-settings-catalog' = $catalog; '09-intune-policy-settings' = @($Rows) } '{ "version": 1, "licenses": ["E5", "MDE2", "MDO2", "Intune"], "platforms": ["windows"] }'
         }
         $script:Full = @((& $script:Pick 'all' 'allowrealtimemonitoring' '1'), (& $script:Pick 'all' 'allowcloudprotection' '1'), (& $script:Pick 'all' 'puaprotection' '1'), (& $script:Pick 'all' 'submitsamplesconsent' '1'), (& $script:Pick 'all' 'schedulescanday' '0'))
@@ -288,7 +288,8 @@ Describe 'Phones and Defender state (EP-018, EP-046, EP-039, EP-020, EP-021, EP-
     }
 
     It 'counts every LAPS action that resets the password' {
-        $rows = @(@{ PolicyId = 'l'; PolicyName = 'LAPS'; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_laps_policies_backupdirectory'; Value = 'device_vendor_msft_laps_policies_backupdirectory_1' }, @{ PolicyId = 'l'; PolicyName = 'LAPS'; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_laps_policies_postauthenticationactions'; Value = 'device_vendor_msft_laps_policies_postauthenticationactions_11' })
+        # The rows name a policy the list has: a setting of a policy that is not listed gives no answer.
+        $rows = @(@{ PolicyId = 'all'; PolicyName = 'LAPS'; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_laps_policies_backupdirectory'; Value = 'device_vendor_msft_laps_policies_backupdirectory_1' }, @{ PolicyId = 'all'; PolicyName = 'LAPS'; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_laps_policies_postauthenticationactions'; Value = 'device_vendor_msft_laps_policies_postauthenticationactions_11' })
         (& $script:Av 'EP-004' $rows).status | Should -Be 'pass'
     }
 }

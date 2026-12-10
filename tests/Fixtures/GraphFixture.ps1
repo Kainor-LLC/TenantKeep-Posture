@@ -12,7 +12,8 @@ $script:LongXmlValue = '<SiPolicy PolicyType="Base Policy"><Rules>' + ('<Rule><O
 # (mixed, and any kind not listed), only a target that does not say its kind (untyped), only an assignment with no
 # target at all (no-target), a group beside a target that does not say its kind (untyped-mixed), only a target of a
 # kind the collector does not know (unknown, made up), only an exclusion whose kind is written without the leading
-# '#' (bare-exclusion), or a group it includes with no id beside an excluded group (no-id).
+# '#' (bare-exclusion), a group it includes with no id beside an excluded group (no-id), or only a Configuration
+# Manager collection (cm-only, which Maester 3.0.0 counts and Microsoft's Zero Trust test 41051 does not).
 $script:FixtureAssignments = {
     param([string] $Kind)
     $excluded = @{ id = 'x'; target = @{ '@odata.type' = '#microsoft.graph.exclusionGroupAssignmentTarget'; groupId = 'FIXTURE-EXCLUDED' } }
@@ -26,6 +27,7 @@ $script:FixtureAssignments = {
         'unknown' { return , @(@{ id = 'k'; target = @{ '@odata.type' = '#microsoft.graph.fixtureFutureAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) }
         'no-id' { return , @(@{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }, $excluded) }
         'bare-exclusion' { return , @(@{ id = 'b'; target = @{ '@odata.type' = 'microsoft.graph.exclusionGroupAssignmentTarget'; groupId = 'FIXTURE-EXCLUDED' } }) }
+        'cm-only' { return , @(@{ id = 'c'; target = @{ '@odata.type' = '#microsoft.graph.configurationManagerCollectionAssignmentTarget' } }) }
     }
     , @($group, $excluded)
 }

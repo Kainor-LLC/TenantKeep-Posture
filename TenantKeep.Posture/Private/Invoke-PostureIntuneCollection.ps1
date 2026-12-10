@@ -65,33 +65,40 @@ function Invoke-PostureIntuneCollection {
 
     # Whom a policy reaches: the kind of an assignment target and whether a filter narrows it, never which group or
     # filter. A target that does not say its kind is unknown, and so is one that would reach somebody on an assignment
-    # with no id, which $reaching does not count either.
+    # with no id, which $reaching does not count either. An exclusion is groupExcluded whichever way its kind is
+    # written (with the leading # or without), as $reaching matches it, so Targets and Assignments read it alike.
     $targetKind = @{ allLicensedUsersAssignmentTarget = 'allUsers'; allDevicesAssignmentTarget = 'allDevices'; groupAssignmentTarget = 'group'; exclusionGroupAssignmentTarget = 'groupExcluded'; configurationManagerCollectionAssignmentTarget = 'configurationManagerCollection' }
     $targetOf = {
         param($Assignment)
         $target = & $v $Assignment 'target'
-        $kind = $(if ($null -ne $target) { $targetKind[[string](& $odataType $target)] })
+        $written = $(if ($null -ne $target) { [string](& $odataType $target) } else { '' })
+        $kind = $(if ($targetKind.ContainsKey($written)) { $targetKind[$written] } elseif ($written -match '(^|\.)exclusion') { 'groupExcluded' })
         if ($kind -and $kind -ne 'groupExcluded' -and [string]::IsNullOrEmpty([string](& $v $Assignment 'id'))) { $kind = $null }
         $filter = [string](& $v $Assignment 'target.deviceAndAppManagementAssignmentFilterType')
         "$(if ($kind) { $kind } else { 'unknown' })$(if ($filter -and $filter -ne 'none') { '+filter' })"
     }
     # How many of a policy's assignments reach somebody. An assignment counts when it has an id and its target says a
-    # kind that is not an exclusion, as Maester 3.0.0's compliance and Gatekeeper helpers count it
-    # (Get-MtMacOSCompliancePolicy, Get-MtMobileCompliancePolicy and Get-MtMacOSGatekeeperEnforcement; its Windows
-    # helper, Get-MtIntuneConfigurationPolicySetting, counts every assignment, exclusions too, which is laxer than this).
+    # kind that is not an exclusion. Maester 3.0.0's compliance and app protection helpers count one whose target says
+    # a kind that is not an exclusion (Get-MtMacOSCompliancePolicy, Get-MtMobileCompliancePolicy,
+    # Get-MtAppProtectionPolicy, which also counts a policy as assigned when Graph's isAssigned says so), and its
+    # Gatekeeper helper (Get-MtMacOSGatekeeperEnforcement) first drops one with no id; its Windows helper,
+    # Get-MtIntuneConfigurationPolicySetting, counts every assignment, exclusions too, which is laxer than this.
     # One whose target excludes a group (exclusionGroupAssignmentTarget, or any exclusion kind Graph adds, with or
     # without the leading #) reaches nobody, so a policy assigned only to excluded groups is assigned to nobody; a policy
     # with a group it includes and one it excludes still reaches the first. A kind not in $targetKind counts, as Maester
-    # counts it, and so does a target a filter narrows: the filter is not read here.
-    # Three assignments Maester counts as reaching nobody are unknown here: one whose target does not say its kind, one
-    # with no target, and one with no id that would otherwise count (Maester's Gatekeeper helper drops it before
-    # counting). Each says nothing of whom it reaches. Graph is not known to send any of them (verify). A policy with such
+    # counts it, and so does a target a filter narrows: the filter is not read here. A Configuration Manager collection
+    # counts too, as Maester counts it; Microsoft's Zero Trust test 41051 does not, so the settings catalog checks read
+    # Targets for it (Get-PostureEndpointFact).
+    # Three assignments are unknown here: one whose target does not say its kind and one with no target, which Maester's
+    # helpers count for nobody, and one with no id that would otherwise count, which its Gatekeeper helper drops before
+    # counting. Each says nothing of whom it reaches. Graph is not known to send any of them (verify). A policy with such
     # an assignment and none that counts gives $null, never 0, which would fail it on data that is missing.
     # This count is what the files write as Assignments, and what decides whose settings are saved as those of an
-    # assigned policy; Targets keeps the exclusions for a later reader. A policy that came back without its assignments
-    # gives $null too. Either way its row leaves Assignments out, so the facts that count assigned policies have no
-    # answer, and its settings are saved with the assigned ones. The facts that read those settings look each policy up
-    # in its list (Get-PostureAssignedPolicy) and give no answer on such a policy's settings.
+    # assigned policy; Targets keeps the exclusions and the collections for a later reader. A policy that came back
+    # without its assignments gives $null too. Either way its row leaves Assignments out, so the facts that count
+    # assigned policies have no answer, and its settings are saved with the assigned ones. The facts that read those
+    # settings give no answer on such a policy's settings: the compliance policy and update ring settings look each
+    # policy up in its list (Get-PostureAssignedPolicy), and the settings catalog checks judge each policy by itself.
     $reaching = {
         param($Policy)
         if (-not (Test-PostureValuePresent $Policy 'assignments')) { return $null }
