@@ -268,14 +268,16 @@ function Get-PostureEndpointFact {
         # and a local administrator can change it.
         $avOff = [System.Collections.Generic.List[object]]::new()
         $everyAv = {
-            param([string] $Ids, [string] $IdPattern, [scriptblock] $Accept, [string] $Label)
+            # -From and -Against stand in for $win and $winAny when the best case tries a combination of the policies
+            # whose reach is not known; -Quiet lists nothing then.
+            param([string] $Ids, [string] $IdPattern, [scriptblock] $Accept, [string] $Label, [object[]] $From = $win, [object[]] $Against = $winAny, [switch] $Quiet)
             # Accepted from a policy that reaches somebody; turned off or set lower by any policy whose devices get it.
             # A row counts as set when its value is one the check accepts, or is not read (it could be): a value the
             # check refuses never helps, even in the best case.
-            $set = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and (-not [string](Get-PostureValue $_ 'Value') -or (& $Accept ([string](Get-PostureValue $_ 'Value')))) })
-            $bad = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not (& $Accept ([string](Get-PostureValue $_ 'Value'))) })
+            $set = @($From | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and (-not [string](Get-PostureValue $_ 'Value') -or (& $Accept ([string](Get-PostureValue $_ 'Value')))) })
+            $bad = @($Against | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not (& $Accept ([string](Get-PostureValue $_ 'Value'))) })
             $unread = @($bad | Where-Object { -not [string](Get-PostureValue $_ 'Value') })
-            foreach ($b in @($bad | Where-Object { [string](Get-PostureValue $_ 'Value') })) { $avOff.Add(@{ ids = $Ids; label = $Label; policy = [string](Get-PostureValue $b 'PolicyName') }) }
+            if (-not $Quiet) { foreach ($b in @($bad | Where-Object { [string](Get-PostureValue $_ 'Value') })) { $avOff.Add(@{ ids = $Ids; label = $Label; policy = [string](Get-PostureValue $b 'PolicyName') }) } }
             # An empty value is a kind of setting the collector does not read: it could be either.
             if ($bad.Count -gt $unread.Count) { $false } elseif ($unread.Count -gt 0) { $null } else { $set.Count -gt 0 }
         }
@@ -306,14 +308,14 @@ function Get-PostureEndpointFact {
         $facts.avBothDirections = & $everyAv 'EP-027' 'defender_realtimescandirection$' (& $choice '_0$') 'scanning in both directions'
         $affected.avWatchGaps = @(& $avList 'EP-027' @(@('behaviour monitoring', $facts.avBehaviorMonitoring), @('scanning in both directions', $facts.avBothDirections)))
         # cloudblocklevel: 0 is the default, 2 High, 4 High Plus, 6 zero tolerance.
-        $facts.avCloudBlockHigh = & $everyAv 'EP-028' 'defender_cloudblocklevel$' (& $choice '_(2|4|6)$') 'cloud block level High'
         # Numbers (a timeout in seconds, an interval in hours, days of retention): the weakest value a policy whose
         # devices get it sets is the one judged, and none set by a policy that reaches somebody reads as 0, which no
         # threshold accepts.
         $numbers = { param([string] $IdPattern, [object[]] $From = $winAny) @($From | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern } | ForEach-Object { $n = 0; if ([int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n)) { $n } }) }
-        $setBy = { param([string] $IdPattern) @(& $numbers $IdPattern $win).Count -gt 0 }
-        # In the best case, a policy whose reach is not known adds its number only where no policy known to reach
-        # somebody sets it (otherwise leaving it out is best), and then the one most favourable to the check ($Pick).
+        $setBy = { param([string] $IdPattern, [object[]] $From = $win) @(& $numbers $IdPattern $From).Count -gt 0 }
+        # Above the cap ($combineAtMost, below), the best case is bounded setting by setting: a policy whose reach is
+        # not known adds its number only where no policy known to reach somebody sets it (otherwise leaving it out is
+        # best), and then the one most favourable to the check ($Pick).
         $bestUnknown = {
             param([string] $IdPattern, [scriptblock] $Pick)
             if ($UnknownReachAs -ne 'Credit' -or @(& $numbers $IdPattern @($win | Where-Object { (& $rowReach $_) -ne 'unknown' })).Count -gt 0) { return }
@@ -327,32 +329,103 @@ function Get-PostureEndpointFact {
         }
         # A row with no value (a kind of setting the collector does not read) could be lower: with none of the others
         # short, there is no answer.
-        $unreadNumber = { param([string] $IdPattern) @(@($win) + @($winAny) | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not [string](Get-PostureValue $_ 'Value') }).Count -gt 0 }
-        $timeouts = @(@(& $numbers 'defender_cloudextendedtimeout$') + @(& $bestUnknown 'defender_cloudextendedtimeout$' { param($Offered) ($Offered | Measure-Object -Maximum).Maximum }))
-        $timeoutSet = & $setBy 'defender_cloudextendedtimeout$'
-        $facts.avCloudTimeoutSeconds = $(if ($timeoutSet) { [int]($timeouts | Measure-Object -Minimum).Minimum } else { 0 })
-        $affected.avCloudGaps = @(@(& $avList 'EP-028' @(, @('cloud block level High', $facts.avCloudBlockHigh))) + @($(if (-not $timeoutSet) { [ordered]@{ name = 'cloud extended timeout'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_cloudextendedtimeout$' 'cloud extended timeout' { param($n) $n -ge [int]$t.minCloudTimeoutSeconds }))
-        if ((& $unreadNumber 'defender_cloudextendedtimeout$') -and (-not $timeoutSet -or $facts.avCloudTimeoutSeconds -ge [int]$t.minCloudTimeoutSeconds)) { $facts.avCloudTimeoutSeconds = $null }
-        $facts.avSignaturesBeforeScan = & $everyAv 'EP-029' 'defender_checkforsignaturesbeforerunningscan$' (& $choice '_1$') 'signatures checked before a scan'
-        # 0 is no interval of its own (Windows Update decides), so it is the weakest; otherwise the longest is.
-        $intervals = @(@(& $numbers 'defender_signatureupdateinterval$') + @(& $bestUnknown 'defender_signatureupdateinterval$' { param($Offered) $positive = @($Offered | Where-Object { $_ -gt 0 } | Sort-Object); if ($positive.Count) { $positive[0] } else { 0 } }))
-        $intervalSet = & $setBy 'defender_signatureupdateinterval$'
-        $facts.avSignatureIntervalHours = $(if (-not $intervalSet -or $intervals -contains 0) { 0 } else { [int]($intervals | Measure-Object -Maximum).Maximum })
-        if ((& $unreadNumber 'defender_signatureupdateinterval$') -and (-not $intervalSet -or ($facts.avSignatureIntervalHours -ge 1 -and $facts.avSignatureIntervalHours -le [int]$t.maxSignatureIntervalHours))) { $facts.avSignatureIntervalHours = $null }
-        $affected.avSignatureGaps = @(@(& $avList 'EP-029' @(, @('signatures checked before a scan', $facts.avSignaturesBeforeScan))) + @($(if (-not $intervalSet) { [ordered]@{ name = 'signature update interval'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_signatureupdateinterval$' 'signature update interval' { param($n) $n -ge 1 -and $n -le [int]$t.maxSignatureIntervalHours }))
+        $unreadNumber = { param([string] $IdPattern, [object[]] $From = $win, [object[]] $Against = $winAny) @(@($From) + @($Against) | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not [string](Get-PostureValue $_ 'Value') }).Count -gt 0 }
+        # The facts of EP-028, EP-029 and EP-031, each check's together, from the rows that count toward what the check
+        # asks for ($From) and toward what turns it off or sets it lower ($Against), with the numbers the bounded best
+        # case adds ($Added). set: a policy that reaches somebody sets the number.
+        $avNumberIds = @{ 'EP-028' = 'defender_(cloudblocklevel|cloudextendedtimeout)$'; 'EP-029' = 'defender_(checkforsignaturesbeforerunningscan|signatureupdateinterval)$'; 'EP-031' = 'defender_daystoretaincleanedmalware$' }
+        $avNumberFacts = @{
+            'EP-028' = {
+                param([object[]] $From, [object[]] $Against, [object[]] $Added = @(), [switch] $Quiet)
+                $timeouts = @(@(& $numbers 'defender_cloudextendedtimeout$' $Against) + @($Added))
+                $set = & $setBy 'defender_cloudextendedtimeout$' $From
+                $f = [ordered]@{ avCloudBlockHigh = (& $everyAv 'EP-028' 'defender_cloudblocklevel$' (& $choice '_(2|4|6)$') 'cloud block level High' -From $From -Against $Against -Quiet:$Quiet); avCloudTimeoutSeconds = $(if ($set) { [int]($timeouts | Measure-Object -Minimum).Minimum } else { 0 }); set = $set }
+                if ((& $unreadNumber 'defender_cloudextendedtimeout$' $From $Against) -and (-not $set -or $f.avCloudTimeoutSeconds -ge [int]$t.minCloudTimeoutSeconds)) { $f.avCloudTimeoutSeconds = $null }
+                $f
+            }
+            'EP-029' = {
+                param([object[]] $From, [object[]] $Against, [object[]] $Added = @(), [switch] $Quiet)
+                # 0 is no interval of its own (Windows Update decides), so it is the weakest; otherwise the longest is.
+                $intervals = @(@(& $numbers 'defender_signatureupdateinterval$' $Against) + @($Added))
+                $set = & $setBy 'defender_signatureupdateinterval$' $From
+                $f = [ordered]@{ avSignaturesBeforeScan = (& $everyAv 'EP-029' 'defender_checkforsignaturesbeforerunningscan$' (& $choice '_1$') 'signatures checked before a scan' -From $From -Against $Against -Quiet:$Quiet); avSignatureIntervalHours = $(if (-not $set -or $intervals -contains 0) { 0 } else { [int]($intervals | Measure-Object -Maximum).Maximum }); set = $set }
+                if ((& $unreadNumber 'defender_signatureupdateinterval$' $From $Against) -and (-not $set -or ($f.avSignatureIntervalHours -ge 1 -and $f.avSignatureIntervalHours -le [int]$t.maxSignatureIntervalHours))) { $f.avSignatureIntervalHours = $null }
+                $f
+            }
+            'EP-031' = {
+                param([object[]] $From, [object[]] $Against, [object[]] $Added = @(), [switch] $Quiet)
+                # daystoretaincleanedmalware: a number of days, and 0 keeps quarantined items until someone removes them
+                # (verify the meaning of 0 against the policy CSP on a device). The shortest a policy keeps them is judged.
+                $retained = @(@(& $numbers 'defender_daystoretaincleanedmalware$' $Against) + @($Added))
+                $set = & $setBy 'defender_daystoretaincleanedmalware$' $From
+                $days = @($retained | Where-Object { $_ -ne 0 })
+                $f = [ordered]@{ avQuarantineKeptForever = ($set -and $days.Count -eq 0); avQuarantineDays = $(if ($set -and $days.Count) { [int]($days | Measure-Object -Minimum).Minimum } else { 0 }); set = $set }
+                if ((& $unreadNumber 'defender_daystoretaincleanedmalware$' $From $Against) -and (-not $set -or $f.avQuarantineKeptForever -or $f.avQuarantineDays -ge [int]$t.minQuarantineDays)) { $f.avQuarantineKeptForever = $null; $f.avQuarantineDays = $null }
+                $f
+            }
+        }
+        $cloud = & $avNumberFacts['EP-028'] $win $winAny @(& $bestUnknown 'defender_cloudextendedtimeout$' { param($Offered) ($Offered | Measure-Object -Maximum).Maximum })
+        $facts.avCloudBlockHigh = $cloud.avCloudBlockHigh; $facts.avCloudTimeoutSeconds = $cloud.avCloudTimeoutSeconds
+        $affected.avCloudGaps = @(@(& $avList 'EP-028' @(, @('cloud block level High', $facts.avCloudBlockHigh))) + @($(if (-not $cloud.set) { [ordered]@{ name = 'cloud extended timeout'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_cloudextendedtimeout$' 'cloud extended timeout' { param($n) $n -ge [int]$t.minCloudTimeoutSeconds }))
+        $signature = & $avNumberFacts['EP-029'] $win $winAny @(& $bestUnknown 'defender_signatureupdateinterval$' { param($Offered) $positive = @($Offered | Where-Object { $_ -gt 0 } | Sort-Object); if ($positive.Count) { $positive[0] } else { 0 } })
+        $facts.avSignaturesBeforeScan = $signature.avSignaturesBeforeScan; $facts.avSignatureIntervalHours = $signature.avSignatureIntervalHours
+        $affected.avSignatureGaps = @(@(& $avList 'EP-029' @(, @('signatures checked before a scan', $facts.avSignaturesBeforeScan))) + @($(if (-not $signature.set) { [ordered]@{ name = 'signature update interval'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_signatureupdateinterval$' 'signature update interval' { param($n) $n -ge 1 -and $n -le [int]$t.maxSignatureIntervalHours }))
+        $quarantine = & $avNumberFacts['EP-031'] $win $winAny @(& $bestUnknown 'defender_daystoretaincleanedmalware$' { param($Offered) if ($Offered -contains 0) { 0 } else { ($Offered | Measure-Object -Maximum).Maximum } })
+        $facts.avQuarantineKeptForever = $quarantine.avQuarantineKeptForever; $facts.avQuarantineDays = $quarantine.avQuarantineDays
+        $affected.avQuarantineShort = @(& $short 'defender_daystoretaincleanedmalware$' 'days to retain cleaned malware' { param($n) $n -eq 0 -or $n -ge [int]$t.minQuarantineDays })
+        # The best case of these three checks takes each policy whose reach is not known in or out whole: one that turns
+        # the check before a scan on and sets an interval of 0 brings both or neither. Bounded setting by setting, as
+        # above, the best case would take the check and leave the 0 out, and pass where no real combination does. So
+        # every combination of the policies that set the check's settings is tried, and the facts of the first that
+        # meets the check (as its pass expression in checks/endpoint.json reads them) are the best case; with none that
+        # does, the first with no answer; with none of either, every combination fails. The combinations double with
+        # each policy, so past $combineAtMost policies setting the check's settings (1024 combinations) the bounds
+        # above stand: they never give an answer a combination contradicts, only fewer answers. A policy that reaches
+        # only a Configuration Manager collection does no better for a check than one left out, so in or out is
+        # enough. $avMeets has to say what the check's pass expression says, or the best case is not the best.
+        $combineAtMost = 10
+        $both = { param($A, $B) if (($A -is [bool] -and -not $A) -or ($B -is [bool] -and -not $B)) { $false } elseif ($null -eq $A -or $null -eq $B) { $null } else { [bool]$A -and [bool]$B } }
+        $either = { param($A, $B) if (($A -is [bool] -and $A) -or ($B -is [bool] -and $B)) { $true } elseif ($null -eq $A -or $null -eq $B) { $null } else { $false } }
+        $within = { param($N, $Low, $High) if ($null -eq $N) { $null } else { $N -ge $Low -and $N -le $High } }
+        $avMeets = @{
+            'EP-028' = { param($F) & $both $F.avCloudBlockHigh (& $within $F.avCloudTimeoutSeconds ([int]$t.minCloudTimeoutSeconds) ([int]::MaxValue)) }
+            'EP-029' = { param($F) & $both $F.avSignaturesBeforeScan (& $within $F.avSignatureIntervalHours 1 ([int]$t.maxSignatureIntervalHours)) }
+            'EP-031' = { param($F) & $either $F.avQuarantineKeptForever (& $within $F.avQuarantineDays ([int]$t.minQuarantineDays) ([int]::MaxValue)) }
+        }
+        if ($UnknownReachAs -eq 'Credit') {
+            foreach ($check in 'EP-028', 'EP-029', 'EP-031') {
+                $pattern = $avNumberIds[$check]
+                # One group per policy; a row that names no policy is a group of its own, since it may be any.
+                $groups = [ordered]@{}; $at = 0
+                foreach ($r in $winUnknown) {
+                    $at++
+                    if ([string](Get-PostureValue $r 'SettingDefinitionId') -notmatch $pattern) { continue }
+                    $groupPolicy = [string](Get-PostureValue $r 'PolicyId')
+                    $key = $(if ($groupPolicy) { "policy $groupPolicy" } else { "row $at" })
+                    if (-not $groups.Contains($key)) { $groups[$key] = [System.Collections.Generic.List[object]]::new() }
+                    $groups[$key].Add($r)
+                }
+                if ($groups.get_Count() -eq 0 -or $groups.get_Count() -gt $combineAtMost) { continue }
+                $sets = @($groups.get_Values())
+                $knownFrom = @($win | Where-Object { (& $rowReach $_) -ne 'unknown' -and [string](Get-PostureValue $_ 'SettingDefinitionId') -match $pattern })
+                $knownAgainst = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $pattern })
+                $met = $null; $open = $null; $first = $null
+                for ($mask = 0; $mask -lt (1 -shl $sets.Count); $mask++) {
+                    $in = @(for ($g = 0; $g -lt $sets.Count; $g++) { if ($mask -band (1 -shl $g)) { $sets[$g] } })
+                    $f = & $avNumberFacts[$check] @($knownFrom + $in) @($knownAgainst + $in) -Quiet
+                    if ($null -eq $first) { $first = $f }
+                    $meets = & $avMeets[$check] $f
+                    if ($meets -eq $true) { $met = $f; break }
+                    if ($null -eq $meets -and $null -eq $open) { $open = $f }
+                }
+                $chosen = $(if ($met) { $met } elseif ($open) { $open } else { $first })
+                foreach ($k in @($chosen.Keys | Where-Object { $_ -ne 'set' })) { $facts[$k] = $chosen[$k] }
+            }
+        }
         # Local admin merge off (EP-030, Zero Trust 41119): an assigned policy turns it off, and none turns it back on for
         # the devices it reaches.
         $facts.avLocalAdminMergeOff = (& $hasWin 'defender_configuration_disablelocaladminmerge$' '_1$') -and -not (& $hasWinAny 'defender_configuration_disablelocaladminmerge$' '_0$')
         $affected.avLocalAdminMergeOn = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'defender_configuration_disablelocaladminmerge$' -and [string](Get-PostureValue $_ 'Value') -match '_0$' } | ForEach-Object { [string](Get-PostureValue $_ 'PolicyName') } | Sort-Object -Unique | ForEach-Object { [ordered]@{ name = $_; detail = 'sets Disable Local Admin Merge to No, so local administrators can add exclusions' } })
-        # daystoretaincleanedmalware: a number of days, and 0 keeps quarantined items until someone removes them
-        # (verify the meaning of 0 against the policy CSP on a device). The shortest a policy keeps them is judged.
-        $retained = @(@(& $numbers 'defender_daystoretaincleanedmalware$') + @(& $bestUnknown 'defender_daystoretaincleanedmalware$' { param($Offered) if ($Offered -contains 0) { 0 } else { ($Offered | Measure-Object -Maximum).Maximum } }))
-        $retainedSet = & $setBy 'defender_daystoretaincleanedmalware$'
-        $days = @($retained | Where-Object { $_ -ne 0 })
-        $facts.avQuarantineKeptForever = $retainedSet -and $days.Count -eq 0
-        $facts.avQuarantineDays = $(if ($retainedSet -and $days.Count) { [int]($days | Measure-Object -Minimum).Minimum } else { 0 })
-        if ((& $unreadNumber 'defender_daystoretaincleanedmalware$') -and (-not $retainedSet -or $facts.avQuarantineKeptForever -or $facts.avQuarantineDays -ge [int]$t.minQuarantineDays)) { $facts.avQuarantineKeptForever = $null; $facts.avQuarantineDays = $null }
-        $affected.avQuarantineShort = @(& $short 'defender_daystoretaincleanedmalware$' 'days to retain cleaned malware' { param($n) $n -eq 0 -or $n -ge [int]$t.minQuarantineDays })
         $facts.networkProtectionBlock = & $everyAv 'EP-007' 'defender_enablenetworkprotection$' (& $choice '_1$') 'network protection in block mode'
         $affected.networkProtectionGaps = @(& $avList 'EP-007' @(, @('network protection in block mode', $facts.networkProtectionBlock)))
 
